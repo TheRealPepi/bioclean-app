@@ -51,9 +51,12 @@ export function pdfFileName(d: DeliveryDetails): string {
 /** Builds the delivery receipt ("comprobante de entrega") and downloads it. */
 export async function downloadDeliveryPdf(d: DeliveryDetails): Promise<void> {
   const sources = [
-    ...d.invoices.map((i) => ({ caption: `Factura ${i.number}`, url: i.url })),
+    ...d.photos.goodsAll.map((url, i, all) => ({
+      caption: all.length === 1 ? "Mercancía" : `Mercancía ${i + 1}`,
+      url,
+    })),
     { caption: "Quien recibe", url: d.photos.receiver },
-    { caption: "Mercancía", url: d.photos.goods },
+    ...d.invoices.map((i) => ({ caption: `Factura ${i.number}`, url: i.url })),
   ];
   const [{ jsPDF }, signature, ...photos] = await Promise.all([
     import("jspdf"),

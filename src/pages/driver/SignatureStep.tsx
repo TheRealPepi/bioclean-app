@@ -120,7 +120,7 @@ export function SignatureStep({
       </section>
 
       <section ref={refs.signature} className={styles.section}>
-        <SectionHead n={2} done={signed} title="Firme para confirmar" />
+        <SectionHead n={2} done={signed} title="Ponga su firma o sus iniciales" />
 
         {stale && (
           <p className={styles.stale}>

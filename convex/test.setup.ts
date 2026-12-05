@@ -76,7 +76,7 @@ export async function setup() {
       clientName: "Hotel Cozumel",
       invoices: [{ number: invoice, photoId: await photo() }],
       receiverPhotoId: await photo(),
-      goodsPhotoId: await photo(),
+      goodsPhotoIds: [await photo()],
       location: HERE,
       status: "exitosa" as const,
       notes: "",
@@ -111,7 +111,9 @@ type DeliveryArgs = {
   clientName: string;
   invoices: { number: string; photoId: Id<"_storage">; followUp?: boolean }[];
   receiverPhotoId: Id<"_storage">;
-  goodsPhotoId: Id<"_storage">;
+  goodsPhotoIds?: Id<"_storage">[];
+  /** Only sent by app versions from before several photos of the goods were allowed. */
+  goodsPhotoId?: Id<"_storage">;
   location: { lat: number; lng: number };
   locationSource?: "guardada" | "modificada" | "nueva";
   driverPosition?: { lat: number; lng: number };

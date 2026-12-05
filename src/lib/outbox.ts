@@ -1,7 +1,7 @@
 import { createStore, del, get, set, values, type UseStore } from "idb-keyval";
 import type { Id } from "../../convex/_generated/dataModel";
 import { cleanInvoice } from "../../convex/lib/text";
-import type { Draft, LatLng, PhotoKey } from "./draft";
+import type { Draft, LatLng } from "./draft";
 import type { LocationSource, Payment } from "./payment";
 import type { DeliveryStatus } from "./status";
 
@@ -12,6 +12,12 @@ export type OutboxInvoice = {
   photoId?: Id<"_storage">;
   /** The driver confirmed it follows up an earlier delivery of this factura. */
   followUp?: boolean;
+};
+
+export type OutboxPhoto = {
+  photo: StoredPhoto;
+  /** Set once uploaded, so a retry only uploads the missing ones. */
+  photoId?: Id<"_storage">;
 };
 
 /**
@@ -32,9 +38,12 @@ export type OutboxItem = {
   invoices?: OutboxInvoice[];
   /** Only on those older items. */
   invoiceNumber?: string;
-  photos: Record<PhotoKey, StoredPhoto> & { invoice?: StoredPhoto };
-  /** Photos already uploaded, so a retry only uploads the missing ones. */
-  photoIds: Partial<Record<PhotoKey | "invoice", Id<"_storage">>>;
+  /** Missing on items saved when a delivery had a single photo of the goods (see `itemGoods`). */
+  goods?: OutboxPhoto[];
+  /** `goods` and `invoice` only on those older items. */
+  photos: { receiver: StoredPhoto; goods?: StoredPhoto; invoice?: StoredPhoto };
+  /** Photos in `photos` already uploaded, so a retry only uploads the missing ones. */
+  photoIds: Partial<Record<"receiver" | "goods" | "invoice", Id<"_storage">>>;
   location: LatLng;
   locationSource?: LocationSource;
   driverPosition?: LatLng;
@@ -61,6 +70,13 @@ export function itemInvoices(item: OutboxItem): OutboxInvoice[] {
   if (item.invoices) return item.invoices;
   if (item.invoiceNumber === undefined || !item.photos.invoice) return [];
   return [{ number: item.invoiceNumber, photo: item.photos.invoice, photoId: item.photoIds.invoice }];
+}
+
+/** The item's photos of the goods, also for items saved by older versions with a single one. */
+export function itemGoods(item: OutboxItem): OutboxPhoto[] {
+  if (item.goods) return item.goods;
+  if (!item.photos.goods) return [];
+  return [{ photo: item.photos.goods, photoId: item.photoIds.goods }];
 }
 
 /** Factura numbers for display, e.g. "B-1, B-2". */
@@ -107,6 +123,8 @@ export async function outboxItemFromDraft(draft: Draft, userId: string): Promise
       ...(invoice.followUp ? { followUp: true } : {}),
     });
   }
+  const goods: OutboxPhoto[] = [];
+  for (const photo of draft.photos.goods) goods.push({ photo: await photoBytes(photo) });
   return {
     id: crypto.randomUUID(),
     userId,
@@ -116,10 +134,8 @@ export async function outboxItemFromDraft(draft: Draft, userId: string): Promise
     vehicleId: draft.vehicleId,
     vehicleName: draft.vehicleName,
     invoices,
-    photos: {
-      receiver: await photoBytes(draft.photos.receiver!),
-      goods: await photoBytes(draft.photos.goods!),
-    },
+    goods,
+    photos: { receiver: await photoBytes(draft.photos.receiver!) },
     photoIds: {},
     location: draft.location!,
     locationSource: draft.locationSource,

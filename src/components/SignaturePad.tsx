@@ -137,10 +137,10 @@ export function SignaturePad({
             <img className={styles.saved} src={savedUrl} alt="Firma del cliente" />
           ) : (
             <>
-              <canvas ref={canvasRef} className={styles.canvas} aria-label="Firme aquí" />
+              <canvas ref={canvasRef} className={styles.canvas} aria-label="Firma o iniciales" />
               <div className={styles.line} aria-hidden>
                 <span>✕</span>
-                <span>Firme aquí</span>
+                <span>Firma o iniciales</span>
               </div>
             </>
           )}

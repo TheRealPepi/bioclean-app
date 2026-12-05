@@ -111,8 +111,51 @@ test("a delivery needs a factura number, no repeated numbers, and photos that we
   const lost = await photo();
   await t.run(async (ctx) => await ctx.storage.delete(lost));
   await expect(create({ receiverPhotoId: lost })).rejects.toThrow("no se subió correctamente");
+  await expect(create({ goodsPhotoIds: [await photo(), lost] })).rejects.toThrow(
+    "no se subió correctamente",
+  );
+  await expect(create({ goodsPhotoIds: [] })).rejects.toThrow("Falta la foto de la mercancía");
 
   expect(await t.run(async (ctx) => await ctx.db.query("deliveries").collect())).toEqual([]);
+});
+
+test("a delivery keeps every photo of the goods, in the order they were taken", async () => {
+  const { t, asDriver, photo, deliveryArgs } = await setup();
+  const goodsPhotoIds = [await photo(), await photo(), await photo()];
+
+  const id = await asDriver.mutation(api.deliveries.create, await deliveryArgs({ goodsPhotoIds }));
+
+  expect(await t.run(async (ctx) => await ctx.db.get(id))).toMatchObject({ goodsPhotoIds });
+  const { photos } = (await asDriver.query(api.deliveries.get, { id }))!;
+  expect(photos.goodsAll).toHaveLength(3);
+  // What app versions from before several photos still read.
+  expect(photos.goods).toBe(photos.goodsAll[0]);
+});
+
+test("a phone with the app from before several photos of the goods can still upload", async () => {
+  const { t, asDriver, photo, deliveryArgs } = await setup();
+  const goodsPhotoId = await photo();
+
+  const id = await asDriver.mutation(
+    api.deliveries.create,
+    await deliveryArgs({ goodsPhotoIds: undefined, goodsPhotoId }),
+  );
+
+  expect(await t.run(async (ctx) => await ctx.db.get(id))).toMatchObject({
+    goodsPhotoIds: [goodsPhotoId],
+  });
+});
+
+test("a delivery saved with a single photo of the goods still shows it", async () => {
+  const { t, asDriver, photo, deliveryArgs } = await setup();
+  const id = await asDriver.mutation(api.deliveries.create, await deliveryArgs());
+  // As it was stored before several photos were allowed.
+  const goodsPhotoId = await photo();
+  await t.run(async (ctx) => await ctx.db.patch(id, { goodsPhotoIds: undefined, goodsPhotoId }));
+
+  const { photos } = (await asDriver.query(api.deliveries.get, { id }))!;
+  expect(photos.goodsAll).toHaveLength(1);
+  expect(photos.goods).toBe(photos.goodsAll[0]);
 });
 
 test("a delivery with a problem needs no explanation, but keeps one from older app versions", async () => {

@@ -13,7 +13,7 @@ const filled = (): Draft => ({
   ...emptyDraft(),
   clientName: "Hotel Cozumel",
   invoices: [{ number: "F-1", photo }],
-  photos: { receiver: photo, goods: photo },
+  photos: { receiver: photo, goods: [photo, photo] },
   location: { lat: 20.5, lng: -86.95 },
   locationSource: "nueva",
   payment: "pagado",
@@ -65,8 +65,8 @@ test("the vehicle is required only when there are vehicles to choose from", () =
 test.each<[string, Partial<Draft>]>([
   ["the client", { clientName: " " }],
   ["a factura photo", { invoices: [{ number: "F-1" }] }],
-  ["the photo of the goods", { photos: { receiver: photo } }],
-  ["the photo of who receives", { photos: { goods: photo } }],
+  ["a photo of the goods", { photos: { receiver: photo, goods: [] } }],
+  ["the photo of who receives", { photos: { goods: [photo] } }],
   ["the location", { location: undefined }],
   ["the payment", { payment: undefined }],
 ])("the driver can't reach the client's screen without %s", (_what, missing) => {

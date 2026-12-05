@@ -1,7 +1,7 @@
 // The steps of the new-delivery wizard and what each one needs before the
 // driver (or, on the last one, the client) can go on.
 import { cleanInvoice } from "../../convex/lib/text";
-import type { Draft, PhotoKey } from "./draft";
+import type { Draft } from "./draft";
 import { clientStepMissing } from "./signature";
 import { needsFollowUpAnswer, type EarlierDelivery } from "./useEarlierDeliveries";
 import type { Vehicle } from "./useVehicleList";
@@ -9,9 +9,9 @@ import type { Vehicle } from "./useVehicleList";
 export type StepKey =
   | "client"
   | "vehicle"
-  | "invoices"
-  | "receiverPhoto"
   | "goodsPhoto"
+  | "receiverPhoto"
+  | "invoices"
   | "location"
   | "payment"
   | "notes"
@@ -21,14 +21,19 @@ export type StepKey =
 export const STEPS: { key: StepKey; title: string; hint?: string }[] = [
   { key: "client", title: "Cliente", hint: "Elige el cliente de la lista o escribe uno nuevo." },
   { key: "vehicle", title: "Vehículo", hint: "¿En qué vehículo haces esta entrega?" },
+  // Goods first: the person receiving often shows up later.
+  {
+    key: "goodsPhoto",
+    title: "Fotos de la mercancía",
+    hint: "La mercancía entregada. Puedes tomar varias fotos.",
+  },
+  { key: "receiverPhoto", title: "Foto de quien recibe", hint: "La persona que recibe la mercancía." },
+  // Last of the photos: by then the person receiving has signed the facturas.
   {
     key: "invoices",
     title: "Facturas",
-    hint: "Número y foto de cada factura. Que se lean el número y la firma.",
+    hint: "Número y foto de cada factura ya firmada. Que se lean el número y la firma.",
   },
-  // Goods first: the person receiving often shows up later.
-  { key: "goodsPhoto", title: "Foto de la mercancía", hint: "La mercancía entregada." },
-  { key: "receiverPhoto", title: "Foto de quien recibe", hint: "La persona que recibe la mercancía." },
   { key: "location", title: "Ubicación de entrega" },
   { key: "payment", title: "Pago", hint: "¿La entrega quedó pagada o es a crédito?" },
   {
@@ -46,11 +51,6 @@ export const STEPS: { key: StepKey; title: string; hint?: string }[] = [
   // Speaks to the client directly, so neither side mistakes whose turn it is.
   { key: "signature", title: "Cliente: confirme su entrega" },
 ];
-
-export const PHOTO_STEPS: Partial<Record<StepKey, PhotoKey>> = {
-  receiverPhoto: "receiver",
-  goodsPhoto: "goods",
-};
 
 export function invoicesValid(d: Draft, earlier: (EarlierDelivery | null)[]): boolean {
   const numbers = d.invoices.map((i) => cleanInvoice(i.number));
@@ -77,9 +77,10 @@ export function isStepValid(
       return !vehicles?.length || vehicles.some((v) => v._id === d.vehicleId);
     case "invoices":
       return invoicesValid(d, earlier);
-    case "receiverPhoto":
     case "goodsPhoto":
-      return d.photos[PHOTO_STEPS[key]!] !== undefined;
+      return d.photos.goods.length > 0;
+    case "receiverPhoto":
+      return d.photos.receiver !== undefined;
     case "location":
       return d.location !== undefined && d.locationSource !== undefined;
     case "payment":

@@ -226,7 +226,9 @@ export default defineSchema({
     // Only deliveries from before several facturas were allowed.
     invoicePhotoId: v.optional(v.id("_storage")),
     receiverPhotoId: v.id("_storage"),
-    goodsPhotoId: v.id("_storage"),
+    // Only deliveries from before several photos of the goods were allowed.
+    goodsPhotoId: v.optional(v.id("_storage")),
+    goodsPhotoIds: v.optional(v.array(v.id("_storage"))),
     location: locationObj,
     locationSource: v.optional(locationSource),
     // GPS position of the driver taken in the background when they confirmed

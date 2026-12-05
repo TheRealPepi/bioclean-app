@@ -6,7 +6,7 @@ import { PaymentBadge } from "../../components/PaymentBadge";
 import { PhotoCapture } from "../../components/PhotoCapture";
 import { Spinner } from "../../components/Spinner";
 import { formatShort } from "../../lib/dates";
-import type { Draft, DraftInvoice, LatLng } from "../../lib/draft";
+import { MAX_GOODS_PHOTOS, type Draft, type DraftInvoice, type LatLng } from "../../lib/draft";
 import { osmEmbedUrl } from "../../lib/maps";
 import { LOCATION_SOURCE_LABEL } from "../../lib/payment";
 import { STATUS_META } from "../../lib/status";
@@ -70,6 +70,66 @@ export function VehicleStep({
           </button>
         );
       })}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- Mercancía
+
+/** One or more photos of the goods: the first is asked for, the rest are added by the driver. */
+export function GoodsPhotosStep({
+  value,
+  onChange,
+}: {
+  value: Blob[];
+  onChange: (photos: Blob[]) => void;
+}) {
+  if (value.length === 0) {
+    return (
+      <PhotoCapture
+        alt="Foto de la mercancía"
+        value={undefined}
+        onChange={(photo) => onChange([photo])}
+      />
+    );
+  }
+  return (
+    <div className={styles.stack}>
+      {value.map((photo, index) => (
+        <section key={index} className={`card ${styles.invoiceCard}`}>
+          <div className={styles.invoiceHeader}>
+            <strong>Foto {index + 1}</strong>
+            {value.length > 1 && (
+              <button
+                type="button"
+                className={styles.linkButton}
+                onClick={() => onChange(value.filter((_, i) => i !== index))}
+              >
+                Quitar
+              </button>
+            )}
+          </div>
+          <PhotoCapture
+            compact
+            alt={`Foto ${index + 1} de la mercancía`}
+            value={photo}
+            onChange={(retaken) => onChange(value.map((p, i) => (i === index ? retaken : p)))}
+          />
+        </section>
+      ))}
+      {value.length < MAX_GOODS_PHOTOS ? (
+        // Opens the camera right away. A new one after each photo, so it starts empty again.
+        <PhotoCapture
+          key={value.length}
+          compact
+          label="Agregar otra foto"
+          alt="Otra foto de la mercancía"
+          value={undefined}
+          onChange={(photo) => onChange([...value, photo])}
+        />
+      ) : (
+        <p className={styles.hintSmall}>Máximo {MAX_GOODS_PHOTOS} fotos de la mercancía.</p>
+      )}
     </div>
   );
 }
@@ -533,6 +593,18 @@ export function ReviewStep({
             {draft.vehicleName ?? "Sin vehículo"}
           </ReviewRow>
         )}
+        <ReviewRow label="Fotos" onEdit={() => onEdit("goodsPhoto")}>
+          <div className={styles.thumbs}>
+            {draft.photos.goods.length <= 1 ? (
+              <Thumb blob={draft.photos.goods[0]} label="Mercancía" />
+            ) : (
+              draft.photos.goods.map((photo, i) => (
+                <Thumb key={i} blob={photo} label={`Mercancía ${i + 1}`} />
+              ))
+            )}
+            <Thumb blob={draft.photos.receiver} label="Quien recibe" />
+          </div>
+        </ReviewRow>
         <ReviewRow
           label={draft.invoices.length === 1 ? "Factura" : `Facturas (${draft.invoices.length})`}
           onEdit={() => onEdit("invoices")}
@@ -545,12 +617,6 @@ export function ReviewStep({
           {followUps.length > 0 && (
             <span className={styles.muted}>Seguimiento: {followUps.join(", ")}</span>
           )}
-        </ReviewRow>
-        <ReviewRow label="Fotos" onEdit={() => onEdit("goodsPhoto")}>
-          <div className={styles.thumbs}>
-            <Thumb blob={draft.photos.goods} label="Mercancía" />
-            <Thumb blob={draft.photos.receiver} label="Quien recibe" />
-          </div>
         </ReviewRow>
         <ReviewRow label="Ubicación" onEdit={() => onEdit("location")}>
           {draft.location ? (

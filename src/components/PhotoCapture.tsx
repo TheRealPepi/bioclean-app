@@ -11,6 +11,7 @@ export function PhotoCapture({
   alt,
   compact,
   kind = "scene",
+  label = "Tomar foto",
 }: {
   value: Blob | undefined;
   onChange: (photo: Blob) => void;
@@ -19,6 +20,8 @@ export function PhotoCapture({
   compact?: boolean;
   /** "document" for facturas, which must stay readable; "scene" for everything else. */
   kind?: PhotoKind;
+  /** On the button that opens the camera, while there's no photo yet. */
+  label?: string;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
@@ -66,7 +69,7 @@ export function PhotoCapture({
       ) : (
         <button type="button" className={styles.capture} onClick={openCamera} disabled={busy}>
           {busy ? <Spinner size={40} /> : <CameraIcon size={44} />}
-          <span className={styles.captureLabel}>{busy ? "Procesando…" : "Tomar foto"}</span>
+          <span className={styles.captureLabel}>{busy ? "Procesando…" : label}</span>
         </button>
       )}
 

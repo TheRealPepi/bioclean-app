@@ -11,11 +11,12 @@ import {
 } from "react";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
-import type { Draft, PhotoKey } from "./draft";
+import type { Draft } from "./draft";
 import { errorMessage } from "./errors";
 import type { Me } from "./me";
 import {
   addToOutbox,
+  itemGoods,
   itemInvoices,
   listOutbox,
   outboxItemFromDraft,
@@ -28,7 +29,6 @@ import {
 } from "./outbox";
 import { useOnline } from "./useOnline";
 
-const PHOTO_KEYS: PhotoKey[] = ["receiver", "goods"];
 // A photo is a few hundred KB; on a weak signal give up after a minute and retry later.
 const UPLOAD_TIMEOUT_MS = 60_000;
 const RETRY_INTERVAL_MS = 30_000;
@@ -135,10 +135,15 @@ export function OutboxProvider({ me, children }: { me: Me; children: ReactNode }
         invoice.photoId = await uploadPhoto(invoice.photo);
         await updateOutboxItem(item.id, { invoices });
       }
+      const goods = itemGoods(item).map((g) => ({ ...g }));
+      for (const photo of goods) {
+        if (photo.photoId) continue;
+        photo.photoId = await uploadPhoto(photo.photo);
+        await updateOutboxItem(item.id, { goods });
+      }
       const photoIds = { ...item.photoIds };
-      for (const key of PHOTO_KEYS) {
-        if (photoIds[key]) continue;
-        photoIds[key] = await uploadPhoto(item.photos[key]);
+      if (!photoIds.receiver) {
+        photoIds.receiver = await uploadPhoto(item.photos.receiver);
         await updateOutboxItem(item.id, { photoIds });
       }
       const signature = item.signature && { ...item.signature };
@@ -155,7 +160,7 @@ export function OutboxProvider({ me, children }: { me: Me; children: ReactNode }
           ...(i.followUp ? { followUp: true } : {}),
         })),
         receiverPhotoId: photoIds.receiver!,
-        goodsPhotoId: photoIds.goods!,
+        goodsPhotoIds: goods.map((g) => g.photoId!),
         location: item.location,
         locationSource: item.locationSource,
         driverPosition: item.driverPosition,
@@ -202,6 +207,7 @@ export function OutboxProvider({ me, children }: { me: Me; children: ReactNode }
               error: e instanceof PhotoReadError ? e.message : errorMessage(e),
               photoIds: {},
               invoices: itemInvoices(item).map(({ photoId: _, ...i }) => i),
+              goods: itemGoods(item).map(({ photo }) => ({ photo })),
             });
           } finally {
             setUploadingId(null);

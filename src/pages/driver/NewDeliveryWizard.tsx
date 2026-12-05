@@ -24,9 +24,9 @@ import { useEarlierDeliveries } from "../../lib/useEarlierDeliveries";
 import { clientStepMissing } from "../../lib/signature";
 import { useOnline } from "../../lib/useOnline";
 import type { Vehicle } from "../../lib/useVehicleList";
-import { isStepValid, PHOTO_STEPS, STEPS, type StepKey } from "../../lib/wizardSteps";
+import { isStepValid, STEPS, type StepKey } from "../../lib/wizardSteps";
 import { SignatureStep, type Attention } from "./SignatureStep";
-import { InvoicesStep, LocationStep, ReviewStep, VehicleStep } from "./steps";
+import { GoodsPhotosStep, InvoicesStep, LocationStep, ReviewStep, VehicleStep } from "./steps";
 import styles from "./NewDeliveryWizard.module.css";
 
 const lastVehicleKey = (userId: string) => `lastVehicle:${userId}`;
@@ -135,7 +135,6 @@ export function NewDeliveryWizard({
     navigate("/", { replace: true, state: { saved: d.clientName, queued: !online } });
   }
 
-  const photoKey = PHOTO_STEPS[step.key];
   const forClient = step.key === "signature";
   // On the client's screen, what's still missing there (null: ready to save).
   const missing = forClient ? clientStepMissing(draft) : null;
@@ -209,20 +208,26 @@ export function NewDeliveryWizard({
           />
         )}
 
+        {step.key === "goodsPhoto" && (
+          <GoodsPhotosStep
+            value={draft.photos.goods}
+            onChange={(goods) => patch({ photos: { ...draft.photos, goods } })}
+          />
+        )}
+
+        {step.key === "receiverPhoto" && (
+          <PhotoCapture
+            alt={step.title}
+            value={draft.photos.receiver}
+            onChange={(receiver) => patch({ photos: { ...draft.photos, receiver } })}
+          />
+        )}
+
         {step.key === "invoices" && (
           <InvoicesStep
             value={draft.invoices}
             earlier={earlier}
             onChange={(invoices) => patch({ invoices })}
-          />
-        )}
-
-        {photoKey && (
-          <PhotoCapture
-            key={photoKey}
-            alt={step.title}
-            value={draft.photos[photoKey]}
-            onChange={(photo) => patch({ photos: { ...draft.photos, [photoKey]: photo } })}
           />
         )}
 

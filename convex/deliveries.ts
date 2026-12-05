@@ -61,6 +61,9 @@ function deliveryRepeat(d: Doc<"deliveries">) {
   return null;
 }
 
+// More than the app lets a driver take (see MAX_GOODS_PHOTOS in src/lib/draft.ts).
+const MAX_GOODS_PHOTOS = 10;
+
 const invoiceArg = v.object({
   number: v.string(),
   photoId: v.id("_storage"),
@@ -78,7 +81,9 @@ export const create = mutation({
     invoiceNumber: v.optional(v.string()),
     invoicePhotoId: v.optional(v.id("_storage")),
     receiverPhotoId: v.id("_storage"),
-    goodsPhotoId: v.id("_storage"),
+    goodsPhotoIds: v.optional(v.array(v.id("_storage"))),
+    // Single photo of the goods, sent by app versions from before several were allowed.
+    goodsPhotoId: v.optional(v.id("_storage")),
     location: locationObj,
     locationSource: v.optional(locationSource),
     driverPosition: v.optional(locationObj),
@@ -126,6 +131,14 @@ export const create = mutation({
       throw new ConvexError("Hay un número de factura repetido en esta entrega.");
     }
 
+    const goodsPhotoIds = args.goodsPhotoIds ?? (args.goodsPhotoId ? [args.goodsPhotoId] : []);
+    if (goodsPhotoIds.length === 0) {
+      throw new ConvexError("Falta la foto de la mercancía.");
+    }
+    if (goodsPhotoIds.length > MAX_GOODS_PHOTOS) {
+      throw new ConvexError("Son demasiadas fotos de la mercancía.");
+    }
+
     const notes = args.notes.trim();
     // The client picks the problem with a tap; an explanation only comes from
     // older app versions, which asked the client to type one.
@@ -134,7 +147,7 @@ export const create = mutation({
     const photoIds = [
       ...cleaned.map((i) => i.photoId),
       args.receiverPhotoId,
-      args.goodsPhotoId,
+      ...goodsPhotoIds,
       ...(args.signature ? [args.signature.photoId] : []),
     ];
     // Files aren't tied to a company: their ids can't be guessed, and no query
@@ -197,7 +210,7 @@ export const create = mutation({
       invoiceNumber: numbers.join(", "),
       invoices,
       receiverPhotoId: args.receiverPhotoId,
-      goodsPhotoId: args.goodsPhotoId,
+      goodsPhotoIds,
       location: args.location,
       locationSource: source,
       driverPosition: args.locationSource === "guardada" ? args.driverPosition : undefined,
@@ -384,11 +397,15 @@ export const get = query({
       (delivery.invoicePhotoId
         ? [{ number: delivery.invoiceNumber, photoId: delivery.invoicePhotoId }]
         : []);
+    const goodsPhotoIds =
+      delivery.goodsPhotoIds ?? (delivery.goodsPhotoId ? [delivery.goodsPhotoId] : []);
+    const goods = await Promise.all(goodsPhotoIds.map(url));
     const {
       invoices: _invoices,
       invoicePhotoId: _invoicePhotoId,
       receiverPhotoId: _receiverPhotoId,
       goodsPhotoId: _goodsPhotoId,
+      goodsPhotoIds: _goodsPhotoIds,
       signature,
       reminded,
       ...rest
@@ -443,7 +460,9 @@ export const get = query({
       ),
       photos: {
         receiver: await url(delivery.receiverPhotoId),
-        goods: await url(delivery.goodsPhotoId),
+        // The first one, for app versions from before several were allowed.
+        goods: goods[0] ?? null,
+        goodsAll: goods,
       },
     };
   },

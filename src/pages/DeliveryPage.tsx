@@ -51,9 +51,12 @@ export function DeliveryPage() {
   }
 
   const photos = [
-    ...delivery.invoices.map((i) => ({ caption: `Factura ${i.number}`, url: i.url })),
+    ...delivery.photos.goodsAll.map((url, i, all) => ({
+      caption: all.length === 1 ? "Mercancía" : `Mercancía ${i + 1}`,
+      url,
+    })),
     { caption: "Quien recibe", url: delivery.photos.receiver },
-    { caption: "Mercancía", url: delivery.photos.goods },
+    ...delivery.invoices.map((i) => ({ caption: `Factura ${i.number}`, url: i.url })),
   ];
 
   return (
