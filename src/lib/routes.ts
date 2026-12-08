@@ -1,10 +1,43 @@
 import type { FunctionReturnType } from "convex/server";
 import type { api } from "../../convex/_generated/api";
+import type { RouteKind } from "../../convex/lib/routes";
 import { formatShort } from "./dates";
 import { googleMapsRouteUrls, MAPS_STOPS_PER_LINK } from "./maps";
 
 export type AdminRoute = FunctionReturnType<typeof api.routes.listAdmin>[number];
-export type DriverRoute = FunctionReturnType<typeof api.routes.listMine>[number];
+/** A route as its driver or salesperson gets it on the phone. */
+export type MyRoute = FunctionReturnType<typeof api.routes.listMine>[number];
+
+/** The words that change with what is done at each stop. */
+export const ROUTE_KIND_COPY: Record<
+  RouteKind,
+  {
+    label: string;
+    /** Who has a route of this kind. */
+    role: string;
+    person: string;
+    register: string;
+    done: string;
+    doneCount: (n: number) => string;
+  }
+> = {
+  deliveries: {
+    label: "Entregas",
+    role: "Chofer",
+    person: "el chofer",
+    register: "Registrar entrega",
+    done: "Entregada",
+    doneCount: (n) => (n === 1 ? "entregada" : "entregadas"),
+  },
+  visits: {
+    label: "Visitas",
+    role: "Vendedor",
+    person: "el vendedor",
+    register: "Registrar visita",
+    done: "Visitada",
+    doneCount: (n) => (n === 1 ? "visitada" : "visitadas"),
+  },
+};
 
 type Point = { lat: number; lng: number };
 type RouteShape = {
@@ -48,14 +81,14 @@ export function legLabel(index: number, route: RouteShape): string {
   return first === last ? `Parada ${first}` : `Paradas ${first} a ${last}`;
 }
 
-/** The text the office sends the driver by WhatsApp. */
+/** The text the office sends the driver or the salesperson by WhatsApp. */
 export function routeMessage(
-  route: RouteShape & { driverName: string; expiresAt: number },
+  route: RouteShape & { kind: RouteKind; driverName: string; expiresAt: number },
   appUrl: string,
 ): string {
   const urls = routeMapsUrls(route);
   const lines = [
-    `Ruta de entregas · ${route.driverName.split(" ")[0]}`,
+    `Ruta de ${route.kind === "visits" ? "visitas" : "entregas"} · ${route.driverName.split(" ")[0]}`,
     `${stopsLabel(route.stops.length)}${route.returnToBase && route.base ? " y regreso a la base" : ""}`,
     "",
     ...route.stops.map((stop, i) => `${i + 1}. ${stop.clientName}`),

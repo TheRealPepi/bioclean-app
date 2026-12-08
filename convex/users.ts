@@ -63,7 +63,8 @@ export const listDrivers = query({
     const drivers = [];
     const pendingEmails = [];
     for (const member of members) {
-      // Not even one who delivered before: a salesperson can't be given a route.
+      // Not even one who delivered before: a salesperson's routes are of visits,
+      // and the route builder lists them apart (`listSalespeople`).
       if (member.role === "sales") continue;
       const user = await userByEmail(ctx, member.email);
       if (!user) {
@@ -94,7 +95,10 @@ export const listDrivers = query({
   },
 });
 
-/** The company's salespeople who have signed in, for the filter of the visits table. */
+/**
+ * The company's salespeople who have signed in, for the filter of the visits
+ * table and to give them routes.
+ */
 export const listSalespeople = query({
   args: {},
   handler: async (ctx) => {

@@ -11,6 +11,7 @@ import { formatShort } from "../../lib/dates";
 import { errorMessage } from "../../lib/errors";
 import {
   legLabel,
+  ROUTE_KIND_COPY,
   routeMapsUrls,
   routeMessage,
   routeTemplate,
@@ -46,9 +47,9 @@ export function RoutesPage() {
         <div>
           <h1>Rutas</h1>
           <p>
-            Elige los clientes del día y la app ordena las paradas. El chofer ve la ruta en su
-            teléfono durante 24 horas; después aparece aquí como vencida y se borra sola a los 30
-            días.
+            Elige los clientes del día y la app ordena las paradas. El chofer o el vendedor ve la
+            ruta en su teléfono durante 24 horas; después aparece aquí como vencida y se borra sola
+            a los 30 días.
           </p>
         </div>
         <Link to="/rutas/nueva" className="btn btn-primary">
@@ -65,7 +66,7 @@ export function RoutesPage() {
           <table className={list.table}>
             <thead>
               <tr>
-                <th>Chofer</th>
+                <th>Para</th>
                 <th>Paradas</th>
                 <th>Avance</th>
                 <th className={list.hideMobile}>Vigencia</th>
@@ -75,12 +76,15 @@ export function RoutesPage() {
             <tbody>
               {routes.map((route) => {
                 const expired = route.expiresAt <= now;
-                const done = route.stops.filter((s) => s.deliveryId).length;
+                const done = route.stops.filter((s) => s.done).length;
+                const copy = ROUTE_KIND_COPY[route.kind];
                 return (
                   <tr key={route._id} className={expired ? styles.expired : undefined}>
                     <td>
                       <strong>{route.driverName}</strong>
-                      <div className={styles.sub}>Creada {formatShort(route.createdAt)}</div>
+                      <div className={styles.sub}>
+                        {copy.label} · creada {formatShort(route.createdAt)}
+                      </div>
                     </td>
                     <td>
                       {stopsLabel(route.stops.length)}
@@ -96,9 +100,7 @@ export function RoutesPage() {
                       <span className={done === route.stops.length ? styles.complete : undefined}>
                         {done} de {route.stops.length}
                       </span>
-                      <div className={styles.sub}>
-                        {done === 1 ? "entregada" : "entregadas"}
-                      </div>
+                      <div className={styles.sub}>{copy.doneCount(done)}</div>
                     </td>
                     <td className={list.hideMobile}>
                       {expired ? (
@@ -143,7 +145,7 @@ export function RoutesPage() {
                               confirm(
                                 expired
                                   ? "¿Eliminar esta ruta vencida?"
-                                  : `¿Eliminar la ruta de ${route.driverName}? Dejará de verla en su teléfono. Las entregas ya registradas no se borran.`,
+                                  : `¿Eliminar la ruta de ${route.driverName}? Dejará de verla en su teléfono. Las ${copy.label.toLowerCase()} ya registradas no se borran.`,
                               )
                             ) {
                               void remove({ routeId: route._id }).catch((e) =>
@@ -218,7 +220,8 @@ function ShareDialog({ route, onClose }: { route: AdminRoute; onClose: () => voi
       }
     >
       <p className={list.formIntro}>
-        Envíale este mensaje al chofer. También verá la ruta en la app, en <strong>Tu ruta</strong>{" "}
+        Envíale este mensaje a {route.driverName.split(" ")[0]}. También verá la ruta en la app, en{" "}
+        <strong>Tu ruta</strong>{" "}
         (vence el {formatShort(route.expiresAt)}).
       </p>
 
@@ -227,7 +230,7 @@ function ShareDialog({ route, onClose }: { route: AdminRoute; onClose: () => voi
         value={message}
         readOnly
         rows={9}
-        aria-label="Mensaje para el chofer"
+        aria-label="Mensaje para compartir"
         onFocus={(e) => e.target.select()}
       />
 

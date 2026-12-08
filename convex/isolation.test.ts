@@ -104,6 +104,7 @@ test("two companies with the same client, factura and vehicle names each see onl
     mine: (await driver.query(api.deliveries.listMine, { since: 0 })).map((d) => d._id),
     routes: (await office.query(api.routes.listAdmin, {})).map((r) => r._id),
     myRoutes: (await driver.query(api.routes.listMine, {})).map((r) => r._id),
+    salesRoutes: (await sales.query(api.routes.listMine, {})).map((r) => r._id),
     drivers: (await office.query(api.users.listDrivers, {})).drivers.map((d) => d.name),
     reminders: await office.query(api.reminders.listForClient, { clientId: ours.clientId }),
     visits: (await office.query(api.visits.list, ANY_TIME)).map((v) => v._id),
@@ -120,6 +121,8 @@ test("two companies with the same client, factura and vehicle names each see onl
     mine: [ours.deliveryId],
     routes: [ours.routeId],
     myRoutes: [ours.routeId],
+    // The route is the driver's.
+    salesRoutes: [],
     drivers: ["Chofer Dos", "Chofer Uno"],
     reminders: [{ to: "pagos@hotel.mx" }],
     visits: [ours.visitId],
@@ -135,6 +138,8 @@ test("two companies with the same client, factura and vehicle names each see onl
     mine: [theirs.deliveryId],
     routes: [theirs.routeId],
     myRoutes: [theirs.routeId],
+    // The route is the driver's.
+    salesRoutes: [],
     drivers: ["Chofer Rival"],
     // Our client's reminder log, asked by them.
     reminders: [],

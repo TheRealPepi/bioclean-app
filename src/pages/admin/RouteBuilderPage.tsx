@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, Navigate, useLocation, useNavigate, useParams } from "react-router-dom";
 import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
-import { MAX_ROUTE_STOPS } from "../../../convex/lib/routes";
+import { MAX_ROUTE_STOPS, type RouteKind } from "../../../convex/lib/routes";
 import { normalizeKey } from "../../../convex/lib/text";
 import { AddressSearch, type FoundPlace } from "../../components/AddressSearch";
 import { ChevronDownIcon, ChevronLeftIcon, CloseIcon, PinIcon } from "../../components/Icons";
@@ -16,7 +16,12 @@ import { errorMessage } from "../../lib/errors";
 import { googleMapsKey } from "../../lib/googleMaps";
 import { MAPS_STOPS_PER_LINK } from "../../lib/maps";
 import { optimizeStops, routeLengthMeters } from "../../lib/routeOrder";
-import { routeTemplate, stopsLabel, type RouteTemplate } from "../../lib/routes";
+import {
+  ROUTE_KIND_COPY,
+  routeTemplate,
+  stopsLabel,
+  type RouteTemplate,
+} from "../../lib/routes";
 import list from "./ListPage.module.css";
 import styles from "./RoutesPage.module.css";
 
@@ -55,6 +60,7 @@ function RouteBuilder({ template, routeId }: { template?: RouteTemplate; routeId
 
   const clients = useQuery(api.clients.listAdmin);
   const driverData = useQuery(api.users.listDrivers);
+  const salespeople = useQuery(api.users.listSalespeople);
   const settings = useQuery(api.settings.get);
   const create = useMutation(api.routes.create);
   const update = useMutation(api.routes.update);
@@ -62,6 +68,9 @@ function RouteBuilder({ template, routeId }: { template?: RouteTemplate; routeId
   const setClientLocation = useMutation(api.clients.setLocation);
 
   const [driverId, setDriverId] = useState<string>(template?.driverId ?? "");
+  // The type of route the office picked, when the company has both drivers and
+  // salespeople. Until they pick, it is that of whoever the route is already for.
+  const [pickedKind, setPickedKind] = useState<RouteKind | null>(null);
   // Client ids in visit order.
   const [selected, setSelected] = useState<Id<"clients">[]>(
     () => template?.stops.map((s) => s.clientId) ?? [],
@@ -132,9 +141,14 @@ function RouteBuilder({ template, routeId }: { template?: RouteTemplate; routeId
   }, [baseKey, returnToBase, stopsKey, clients === undefined]);
 
   const drivers = driverData?.drivers;
+  // Everyone a route can be for: nobody is in both lists.
+  const assignees = useMemo(
+    () => (drivers && salespeople ? [...drivers, ...salespeople] : undefined),
+    [drivers, salespeople],
+  );
   useEffect(() => {
-    if (drivers?.length === 1) setDriverId((id) => id || drivers[0]._id);
-  }, [drivers]);
+    if (assignees?.length === 1) setDriverId((id) => id || assignees[0]._id);
+  }, [assignees]);
 
   const mapStops = useMemo<MapClient[]>(
     () => stops.map((c) => ({ id: c._id, name: c.name, location: c.location })),
@@ -147,7 +161,13 @@ function RouteBuilder({ template, routeId }: { template?: RouteTemplate; routeId
       .map((c) => ({ id: c._id, name: c.name, location: c.location }));
   }, [located, selected]);
 
-  if (clients === undefined || drivers === undefined || settings === undefined) {
+  if (
+    clients === undefined ||
+    drivers === undefined ||
+    salespeople === undefined ||
+    assignees === undefined ||
+    settings === undefined
+  ) {
     return <CenteredSpinner />;
   }
 
@@ -318,7 +338,36 @@ function RouteBuilder({ template, routeId }: { template?: RouteTemplate; routeId
     returnToBase,
   ) / 1000;
   const links = Math.ceil((stops.length + (returnToBase && base ? 1 : 0)) / MAPS_STOPS_PER_LINK);
-  const driverChosen = drivers.some((d) => d._id === driverId);
+  // The type of route is only asked of a company with both drivers and
+  // salespeople: with one of them, it's theirs.
+  const bothKinds = drivers.length > 0 && salespeople.length > 0;
+  const kindOf = (id: string): RouteKind | null =>
+    salespeople.some((p) => p._id === id)
+      ? "visits"
+      : drivers.some((d) => d._id === id)
+        ? "deliveries"
+        : null;
+  const kind: RouteKind | null = bothKinds
+    ? (pickedKind ?? kindOf(driverId))
+    : salespeople.length > 0
+      ? "visits"
+      : drivers.length > 0
+        ? "deliveries"
+        : null;
+  // Who the route can be for. A salesperson's route is one of visits: the
+  // server decides it the same way, from their role.
+  const people: { _id: string; name: string }[] =
+    kind === "visits" ? salespeople : kind === "deliveries" ? drivers : [];
+  const driverChosen = people.some((p) => p._id === driverId);
+  const copy = ROUTE_KIND_COPY[kind ?? "deliveries"];
+  const who = copy.role.toLowerCase();
+
+  const chooseKind = (next: RouteKind) => {
+    const group = next === "visits" ? salespeople : drivers;
+    setPickedKind(next);
+    // The person chosen was of the other type. An only one is chosen already.
+    setDriverId(group.length === 1 ? group[0]._id : "");
+  };
   // Without the Google key there's no map to search or click on.
   const hasMap = googleMapsKey !== null;
 
@@ -329,7 +378,7 @@ function RouteBuilder({ template, routeId }: { template?: RouteTemplate; routeId
           <h1>{routeId ? "Editar ruta" : "Nueva ruta"}</h1>
           <p>
             {routeId
-              ? "Agrega, quita o reordena paradas, o cambia de chofer. El chofer ve los cambios en su teléfono al guardar; la ruta vence cuando ya iba a vencer y las entregas registradas se conservan."
+              ? `Agrega, quita o reordena paradas, o cambia de ${who}${bothKinds ? " o de tipo de ruta" : ""}. Quien la tiene ve los cambios en su teléfono al guardar; la ruta vence cuando ya iba a vencer y las ${copy.label.toLowerCase()} registradas se conservan.`
               : "Marca los clientes que toca visitar. La app ordena las paradas desde la base para recorrer menos; puedes cambiar el orden a mano."}
           </p>
         </div>
@@ -341,29 +390,56 @@ function RouteBuilder({ template, routeId }: { template?: RouteTemplate; routeId
       <div className={styles.columns}>
         <div className={styles.side}>
           <section className={`card ${styles.panel}`}>
-            <label className="label" htmlFor="route-driver">
-              Chofer
-            </label>
-            <select
-              id="route-driver"
-              className="input"
-              value={driverChosen ? driverId : ""}
-              onChange={(e) => setDriverId(e.target.value)}
-            >
-              <option value="" disabled>
-                Elige un chofer
-              </option>
-              {drivers.map((d) => (
-                <option key={d._id} value={d._id}>
-                  {d.name}
-                </option>
-              ))}
-            </select>
-            {drivers.length === 0 && (
-              <p className={styles.hint}>
-                Ningún chofer ha entrado a la app todavía. La ruta se asigna a un chofer que ya
-                inició sesión.
-              </p>
+            {bothKinds && (
+              <>
+                <label className="label" htmlFor="route-kind">
+                  Tipo de ruta
+                </label>
+                <select
+                  id="route-kind"
+                  className="input"
+                  value={kind ?? ""}
+                  onChange={(e) => chooseKind(e.target.value as RouteKind)}
+                >
+                  <option value="" disabled>
+                    Elige el tipo de ruta
+                  </option>
+                  <option value="deliveries">Entregas (chofer)</option>
+                  <option value="visits">Visitas (vendedor)</option>
+                </select>
+              </>
+            )}
+            {kind ? (
+              <div className={bothKinds ? styles.nextField : undefined}>
+                <label className="label" htmlFor="route-driver">
+                  {copy.role}
+                </label>
+                <select
+                  id="route-driver"
+                  className="input"
+                  value={driverChosen ? driverId : ""}
+                  onChange={(e) => setDriverId(e.target.value)}
+                >
+                  <option value="" disabled>
+                    Elige un {who}
+                  </option>
+                  {people.map((p) => (
+                    <option key={p._id} value={p._id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : (
+              !bothKinds && (
+                <>
+                  <span className="label">Chofer o vendedor</span>
+                  <p className={styles.nobody}>
+                    Ningún chofer ni vendedor ha entrado a la app todavía. La ruta se asigna a
+                    alguien que ya inició sesión.
+                  </p>
+                </>
+              )
             )}
           </section>
 
@@ -547,7 +623,8 @@ function RouteBuilder({ template, routeId }: { template?: RouteTemplate; routeId
                 {links > 1 && (
                   <span className={styles.sub}>
                     <br />
-                    Google Maps acepta 10 paradas por enlace: el chofer recibirá {links} enlaces.
+                    Google Maps acepta 10 paradas por enlace: {copy.person} recibirá {links}{" "}
+                    enlaces.
                   </span>
                 )}
               </p>
@@ -570,9 +647,10 @@ function RouteBuilder({ template, routeId }: { template?: RouteTemplate; routeId
                 "Crear ruta"
               )}
             </button>
-            {!driverChosen && stops.length > 0 && (
+            {!driverChosen && stops.length > 0 && assignees.length > 0 && (
               <p className={styles.hint}>
-                Elige el chofer para {routeId ? "guardar" : "crear"} la ruta.
+                Elige {kind ? `el ${who}` : "el tipo de ruta"} para {routeId ? "guardar" : "crear"}{" "}
+                la ruta.
               </p>
             )}
           </section>
@@ -591,7 +669,7 @@ function RouteBuilder({ template, routeId }: { template?: RouteTemplate; routeId
                   </strong>{" "}
                   {draft
                     ? "Arrastra el pin, haz clic en el punto exacto o busca la dirección."
-                    : "Busca la dirección o haz clic en el mapa donde va la entrega."}
+                    : `Busca la dirección o haz clic en el mapa donde ${kind === "visits" ? "es la visita" : "va la entrega"}.`}
                   {!saveAsDefault &&
                     locatingClient.location &&
                     " La ubicación guardada del cliente no cambia."}
@@ -747,7 +825,7 @@ function RouteBuilder({ template, routeId }: { template?: RouteTemplate; routeId
           <p className={styles.legend}>
             Los números son las paradas en orden; los puntos blancos son los demás clientes (tócalos
             para agregarlos). Las líneas son rectas: la ruta por calles se abre con el enlace que
-            recibe el chofer.
+            recibe {copy.person}.
           </p>
         </div>
       </div>

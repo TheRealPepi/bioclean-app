@@ -6,7 +6,7 @@
   margin: 24px 0 8px;
 }
 
-/* Same look as the other section titles of the driver's home. */
+/* Same look as the other section titles of the home screen. */
 .title {
   margin: 0;
   font-size: 14px;
@@ -165,4 +165,12 @@
 .actions :global(.btn) {
   height: 48px;
   padding: 0 10px;
+}
+
+/* Why the stop can't be registered right now (a visit still going on). */
+.blocked {
+  margin: 0;
+  padding: 0 14px 14px;
+  color: var(--muted);
+  font-size: 14px;
 }

@@ -1,41 +1,57 @@
 import { useState } from "react";
-import { normalizeKey } from "../../../convex/lib/text";
-import { CheckIcon, ChevronDownIcon, ExternalIcon, PinIcon } from "../../components/Icons";
-import { formatShort, formatTime, isoDate } from "../../lib/dates";
-import { googleMapsNavUrl, googleMapsRouteUrls, MAPS_STOPS_PER_LINK } from "../../lib/maps";
-import type { OutboxItem } from "../../lib/outbox";
-import type { DriverRoute } from "../../lib/routes";
+import { routeKind } from "../../convex/lib/routes";
+import { normalizeKey } from "../../convex/lib/text";
+import { formatShort, formatTime, isoDate } from "../lib/dates";
+import { googleMapsNavUrl, googleMapsRouteUrls, MAPS_STOPS_PER_LINK } from "../lib/maps";
+import { ROUTE_KIND_COPY, type MyRoute } from "../lib/routes";
+import { CheckIcon, ChevronDownIcon, ExternalIcon, PinIcon } from "./Icons";
 import styles from "./RouteCard.module.css";
 
-type Stop = DriverRoute["stops"][number];
-type StopState = "delivered" | "queued" | "pending";
+export type RouteStop = MyRoute["stops"][number];
+type StopState = "done" | "ongoing" | "queued" | "pending";
+
+/** A delivery or a visit the phone has and the server may not: who it was to, and when. */
+export type RouteWaiting = {
+  clientId?: string;
+  clientName: string;
+  at: number;
+  /** A visit they're still on. */
+  ongoing?: boolean;
+};
 
 /**
- * The route the office planned for this driver, as a checklist. A stop ticks
- * itself off when a delivery to that client is registered: "Por subir" while
- * it's still on the phone, "Entregada" once the server has it.
+ * The route the office planned for this driver or salesperson, as a checklist.
+ * A stop ticks itself off when a delivery to that client (or, on a
+ * salesperson's route, a visit) is registered: "Por subir" while it's still on
+ * the phone, "Entregada" or "Visitada" once the server has it.
  */
 export function RouteCard({
   route,
   waiting,
   onRegister,
+  blocked,
 }: {
-  route: DriverRoute;
-  /** Deliveries saved on the phone and not uploaded yet. */
-  waiting: OutboxItem[];
-  onRegister: (stop: Stop) => void;
+  route: MyRoute;
+  waiting: RouteWaiting[];
+  onRegister: (stop: RouteStop) => void;
+  /** Why no stop can be registered right now, shown in place of the button. */
+  blocked?: string;
 }) {
   const [openId, setOpenId] = useState<string | null>(null);
+  // A route kept on the phone by a version from before visit routes has no
+  // `kind`, and its stops say `delivered` instead of `done`.
+  const copy = ROUTE_KIND_COPY[routeKind(route)];
 
-  const stateOf = (stop: Stop): StopState => {
-    if (stop.delivered) return "delivered";
+  const stateOf = (stop: RouteStop): StopState => {
+    if (stop.done ?? stop.delivered) return "done";
     const key = normalizeKey(stop.clientName);
-    const queued = waiting.some(
+    const mine = waiting.filter(
       (item) =>
-        item.deliveredAt >= route.createdAt &&
+        item.at >= route.createdAt &&
         (item.clientId === stop.clientId || normalizeKey(item.clientName) === key),
     );
-    return queued ? "queued" : "pending";
+    if (mine.length === 0) return "pending";
+    return mine.some((item) => item.ongoing) ? "ongoing" : "queued";
   };
   const stops = route.stops.map((stop) => ({ stop, state: stateOf(stop) }));
   const pending = stops.filter((s) => s.state === "pending").map((s) => s.stop);
@@ -99,9 +115,11 @@ export function RouteCard({
                   {state === "pending" ? i + 1 : <CheckIcon size={16} strokeWidth={3} />}
                 </span>
                 <strong className={styles.name}>{stop.clientName}</strong>
-                {state === "delivered" && <span className={styles.badge}>Entregada</span>}
-                {state === "queued" && (
-                  <span className={`${styles.badge} ${styles.badgeQueued}`}>Por subir</span>
+                {state === "done" && <span className={styles.badge}>{copy.done}</span>}
+                {(state === "queued" || state === "ongoing") && (
+                  <span className={`${styles.badge} ${styles.badgeQueued}`}>
+                    {state === "ongoing" ? "En curso" : "Por subir"}
+                  </span>
                 )}
                 {state === "pending" && !isOpen && <ChevronDownIcon size={18} />}
               </button>
@@ -120,11 +138,18 @@ export function RouteCard({
                   >
                     <PinIcon size={18} /> Navegar
                   </a>
-                  <button type="button" className="btn btn-primary" onClick={() => onRegister(stop)}>
-                    Registrar entrega
-                  </button>
+                  {!blocked && (
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      onClick={() => onRegister(stop)}
+                    >
+                      {copy.register}
+                    </button>
+                  )}
                 </div>
               )}
+              {isOpen && blocked && <p className={styles.blocked}>{blocked}</p>}
             </li>
           );
         })}

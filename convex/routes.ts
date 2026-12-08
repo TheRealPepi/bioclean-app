@@ -2,43 +2,65 @@ import { ConvexError, v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, mutation, query, type QueryCtx } from "./_generated/server";
 import {
+  capabilitiesFor,
   displayName,
   getCompany,
   getOwned,
   memberByEmail,
-  requireDelivery,
   requireOffice,
+  requireUser,
 } from "./lib/access";
 import { isValidPoint, type Point } from "./lib/geo";
-import { MAX_ROUTE_STOPS, ROUTE_KEEP_MS, ROUTE_TTL_MS } from "./lib/routes";
+import {
+  MAX_ROUTE_STOPS,
+  ROUTE_KEEP_MS,
+  ROUTE_TTL_MS,
+  routeKind,
+  type RouteKind,
+} from "./lib/routes";
 
 /**
- * The route with, for each stop, the first delivery made to that client since
- * the route was created (by any driver): that's what marks a stop as delivered.
- * A route's stops are always clients of its own company (see `routeFields`).
+ * Whether a stop is done: there is a delivery to that client since the route
+ * was created or, on a salesperson's route, a visit that wasn't cancelled. By
+ * anyone: the stop is the client's, not the person's.
+ */
+async function stopDone(ctx: QueryCtx, kind: RouteKind, clientId: Id<"clients">, since: number) {
+  if (kind === "visits") {
+    const visit = await ctx.db
+      .query("visits")
+      .withIndex("by_client", (q) => q.eq("clientId", clientId).gte("arrivedAt", since))
+      .filter((q) => q.eq(q.field("discardedAt"), undefined))
+      .first();
+    return visit !== null;
+  }
+  const delivery = await ctx.db
+    .query("deliveries")
+    .withIndex("by_client", (q) => q.eq("clientId", clientId).gte("deliveredAt", since))
+    .first();
+  return delivery !== null;
+}
+
+/**
+ * The route with which of its stops are done (`stopDone`). A route's stops are
+ * always clients of its own company (see `routeFields`).
  */
 async function withProgress(ctx: QueryCtx, route: Doc<"routes">) {
+  const kind = routeKind(route);
   const stops = await Promise.all(
-    route.stops.map(async (stop) => {
-      const delivery = await ctx.db
-        .query("deliveries")
-        .withIndex("by_client", (q) =>
-          q.eq("clientId", stop.clientId).gte("deliveredAt", route._creationTime),
-        )
-        .first();
-      return {
-        clientId: stop.clientId,
-        clientName: stop.clientName,
-        location: { lat: stop.location.lat, lng: stop.location.lng },
-        customLocation: stop.customLocation ?? false,
-        deliveryId: delivery?._id ?? null,
-      };
-    }),
+    route.stops.map(async (stop) => ({
+      clientId: stop.clientId,
+      clientName: stop.clientName,
+      location: { lat: stop.location.lat, lng: stop.location.lng },
+      customLocation: stop.customLocation ?? false,
+      done: await stopDone(ctx, kind, stop.clientId, route._creationTime),
+    })),
   );
   return {
     _id: route._id,
     createdAt: route._creationTime,
     expiresAt: route.expiresAt,
+    kind,
+    // Who the route is for: a driver, or a salesperson when `kind` is "visits".
     driverId: route.driverId,
     driverName: route.driverName,
     base: route.base ? { lat: route.base.lat, lng: route.base.lng } : null,
@@ -62,13 +84,16 @@ export const listAdmin = query({
 });
 
 /**
- * The current driver's latest routes. Expired ones are included: a query can't
- * watch the clock, so the phone hides them by `expiresAt` (also without signal).
+ * The caller's latest routes, of the kind they work: visits for a salesperson,
+ * deliveries for anyone else (a route from before they changed role is not
+ * theirs to do). Expired ones are included: a query can't watch the clock, so
+ * the phone hides them by `expiresAt` (also without signal).
  */
 export const listMine = query({
   args: {},
   handler: async (ctx) => {
-    const { user, companyId } = await requireDelivery(ctx);
+    const { user, role, companyId } = await requireUser(ctx);
+    const mine: RouteKind = capabilitiesFor(role).includes("visit") ? "visits" : "deliveries";
     const routes = await ctx.db
       .query("routes")
       .withIndex("by_company_driver", (q) =>
@@ -76,10 +101,13 @@ export const listMine = query({
       )
       .order("desc")
       .take(5);
-    const result = await Promise.all(routes.map((route) => withProgress(ctx, route)));
+    const result = await Promise.all(
+      routes.filter((route) => routeKind(route) === mine).map((route) => withProgress(ctx, route)),
+    );
     return result.map(({ stops, ...route }) => ({
       ...route,
-      stops: stops.map(({ deliveryId, ...stop }) => ({ ...stop, delivered: deliveryId !== null })),
+      // `delivered` is what app versions from before visit routes read.
+      stops: stops.map((stop) => ({ ...stop, delivered: stop.done })),
     }));
   },
 });
@@ -114,8 +142,9 @@ async function routeFields(
   const driver = await ctx.db.get(driverId);
   const membership = await memberByEmail(ctx, driver?.email);
   if (!driver || membership?.companyId !== companyId) {
-    throw new ConvexError("Ese chofer ya no tiene acceso a la app. Elige otro.");
+    throw new ConvexError("Esa persona ya no tiene acceso a la app. Elige otra.");
   }
+  const kind: RouteKind = membership.role === "sales" ? "visits" : "deliveries";
   if (clientIds.length === 0) throw new ConvexError("Elige al menos un cliente.");
   if (clientIds.length > MAX_ROUTE_STOPS) {
     throw new ConvexError(`Una ruta puede tener hasta ${MAX_ROUTE_STOPS} paradas.`);
@@ -145,6 +174,7 @@ async function routeFields(
     companyId,
     driverId,
     driverName: displayName(driver),
+    kind,
     stops,
     base: company.base,
     returnToBase,
@@ -163,9 +193,11 @@ export const create = mutation({
 });
 
 /**
- * Changes a route the driver still sees. It stays the same route: it expires
- * when it was going to, and the stops already delivered still count (they're
- * measured from when the route was created).
+ * Changes a route its driver or salesperson still sees. It stays the same
+ * route: it expires when it was going to, and the stops already done still
+ * count (they're measured from when the route was created). Given to someone
+ * of the other role it changes kind, and its stops are then counted from the
+ * other records.
  */
 export const update = mutation({
   args: { routeId: v.id("routes"), ...routeArgs },

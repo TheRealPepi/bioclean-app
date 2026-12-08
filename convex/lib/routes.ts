@@ -2,7 +2,16 @@
 
 const HOUR_MS = 60 * 60 * 1000;
 
-/** How long a driver sees a route, counted from when the office created it. */
+/**
+ * What is done at each stop, which follows from who the route is for: a
+ * salesperson visits, anyone else delivers.
+ */
+export type RouteKind = "deliveries" | "visits";
+
+/** Routes from before salespeople had them carry no kind: they are delivery routes. */
+export const routeKind = (route: { kind?: RouteKind }): RouteKind => route.kind ?? "deliveries";
+
+/** How long its driver or salesperson sees a route, counted from when the office created it. */
 export const ROUTE_TTL_MS = 24 * HOUR_MS;
 
 /** How long an expired route stays in the office's list before it's deleted. */

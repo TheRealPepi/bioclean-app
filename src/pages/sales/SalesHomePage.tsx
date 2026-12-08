@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import { api } from "../../../convex/_generated/api";
 import { InstallBanner } from "../../components/InstallBanner";
 import { CheckIcon, PlusIcon, UploadIcon } from "../../components/Icons";
+import { RouteCard } from "../../components/RouteCard";
 import { CenteredSpinner, Spinner } from "../../components/Spinner";
 import { VisitResultBadge, VisitStatusBadge } from "../../components/VisitResultBadge";
 import { formatLongDate, formatShort, formatTime, isoDate } from "../../lib/dates";
@@ -49,6 +50,10 @@ export function SalesHomePage({ me, clientList }: { me: Me; clientList: VisitCli
   const now = useNow(30_000);
   const today = isoDate(now);
   const visits = useCachedQuery(api.visits.listMine, {}, `visits:${me._id}`);
+  // Routes the office planned for this salesperson. Kept on the phone, and
+  // hidden here once they expire (the server can't watch the clock).
+  const routes = useCachedQuery(api.routes.listMine, {}, `routes:${me._id}`);
+  const activeRoutes = (routes ?? []).filter((r) => r.expiresAt > now);
 
   // The report is edited without telling the outbox: read it again.
   useEffect(() => {
@@ -103,6 +108,16 @@ export function SalesHomePage({ me, clientList }: { me: Me; clientList: VisitCli
     void run(() => outbox.discard(visit.id));
   }
 
+  // The phone's visits that count for a route's stops: not the cancelled ones.
+  const onPhone = [...(active ? [active] : []), ...waiting]
+    .filter((v) => v.discardedAt === undefined)
+    .map((v) => ({
+      clientId: v.clientId,
+      clientName: v.clientName,
+      at: v.arrivedAt,
+      ongoing: v === active && !hasDeparted(v),
+    }));
+
   // On the phone they show as the card above or as waiting to upload.
   const shownAbove = new Set([...(active ? [active.id] : []), ...waiting.map((v) => v.id)]);
   const earlier = visits?.filter((v) => !shownAbove.has(v.clientRequestId));
@@ -128,6 +143,25 @@ export function SalesHomePage({ me, clientList }: { me: Me; clientList: VisitCli
           onCancel={() => cancel(active)}
         />
       )}
+
+      {activeRoutes.map((route) => (
+        <RouteCard
+          key={route._id}
+          route={route}
+          waiting={onPhone}
+          // One visit at a time, as with "Nueva visita".
+          blocked={
+            outbox.loaded && !canArrive(active)
+              ? "Termina la visita en curso y su reporte para registrar otra."
+              : undefined
+          }
+          onRegister={(stop) =>
+            navigate("/visita/nueva", {
+              state: { client: { clientId: stop.clientId, clientName: stop.clientName } },
+            })
+          }
+        />
+      ))}
 
       {waiting.length > 0 && (
         <>

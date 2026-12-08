@@ -124,6 +124,18 @@ textarea.message {
   font-size: 13px;
 }
 
+/* The person, under the type of route. */
+.nextField {
+  margin-top: 12px;
+}
+
+/* In place of the list of people, when nobody has signed in yet. */
+.nobody {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
 .clients {
   max-height: 320px;
   margin: 10px -16px -16px;

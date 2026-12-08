@@ -26,7 +26,7 @@ export const ROLE_HELP: Record<Role, string> = {
   admin: "Todo: entregas, rutas, clientes, usuarios y configuración.",
   office: "El trabajo diario: entregas, rutas, clientes, vehículos y pagos.",
   driver: "Registra entregas desde su teléfono y ve sus rutas.",
-  sales: "Registra sus visitas a clientes y prospectos desde su teléfono.",
+  sales: "Registra sus visitas a clientes y prospectos desde su teléfono y ve sus rutas.",
 };
 
 /** The member `users.me` describes, or null for someone who isn't in a company. */

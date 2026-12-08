@@ -182,19 +182,23 @@ export default defineSchema({
     .index("by_email", ["email"])
     .index("by_company", ["companyId"]),
 
-  // A route the office planned for one driver. Whether a stop is delivered is
-  // not stored: it's worked out from the deliveries made after the route was
-  // created (see `convex/routes.ts`).
+  // A route the office planned for one driver or one salesperson. Whether a
+  // stop is done is not stored: it's worked out from the deliveries (or the
+  // visits) made after the route was created (see `convex/routes.ts`).
   routes: defineTable({
     companyId,
+    // Who the route is for. Named from when only drivers had routes.
     driverId: v.id("users"),
     driverName: v.string(),
+    // What is done at each stop, from that person's role when the route was
+    // saved. Absent on routes from before salespeople had them: deliveries.
+    kind: v.optional(v.union(v.literal("deliveries"), v.literal("visits"))),
     // In visit order.
     stops: v.array(routeStop),
     // The base when the route was created.
     base: v.optional(locationObj),
     returnToBase: v.boolean(),
-    // Drivers stop seeing the route after this; a daily job deletes it later.
+    // Its driver or salesperson stops seeing the route after this; a daily job deletes it later.
     expiresAt: v.number(),
   })
     .index("by_expires", ["expiresAt"])

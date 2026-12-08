@@ -65,7 +65,8 @@ test("a salesperson doesn't register deliveries nor see what they need", async (
   await expect(asSales.query(api.deliveries.get, { id: "nada" })).rejects.toThrow(refused);
   await expect(asSales.query(api.clients.list, {})).rejects.toThrow(refused);
   await expect(asSales.query(api.vehicles.list, {})).rejects.toThrow(refused);
-  await expect(asSales.query(api.routes.listMine, {})).rejects.toThrow(refused);
+  // They have their own routes, of visits (`routes.test.ts`).
+  expect(await asSales.query(api.routes.listMine, {})).toEqual([]);
   await expect(asSales.query(api.deliveries.list, ANY_TIME)).rejects.toThrow("Solo el administrador");
 });
 
@@ -504,8 +505,8 @@ test("an admin makes someone a salesperson, who then gets their own app", async 
     can: ["visit"],
   });
 
-  // A driver who becomes a salesperson is no longer offered for routes, even
-  // having delivered, and can't register deliveries any more.
+  // A driver who becomes a salesperson is no longer offered with the drivers
+  // for routes, even having delivered, and can't register deliveries any more.
   await asDriver.mutation(api.deliveries.create, await deliveryArgs());
   await asAdmin.mutation(api.members.setRole, { memberId: driver, role: "sales" });
   expect((await asAdmin.query(api.users.listDrivers, {})).drivers.map((d) => d.name)).toEqual(["Chofer Dos"]);

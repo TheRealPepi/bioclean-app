@@ -3,8 +3,8 @@
 Web app para registrar las entregas de los choferes y consultarlas desde la oficina. La usan varias empresas en la misma instalación: cada una ve solo lo suyo y administra a sus propios usuarios (ver [Empresas, usuarios y roles](#empresas-usuarios-y-roles)).
 
 - **Choferes (teléfono):** botón **+ Nueva entrega** → asistente paso a paso: cliente, vehículo, fotos de la mercancía (una o varias, botón **Agregar otra foto**), foto de quien recibe, facturas ya firmadas (número y foto de cada una; botón **Agregar otra factura** si el cliente pide varias), ubicación, pago (**Pagado** o **Crédito**) y anotaciones (opcionales). Al final el chofer le pasa el teléfono al cliente, que elige cómo llegó la entrega ("Todo me llegó bien" o el problema que hubo) y pone su firma o sus iniciales. En el paso de ubicación se muestra la ubicación guardada del cliente: el chofer toca **Continuar con esta ubicación** o **Modificar ubicación para esta entrega** (toma el GPS; solo cambia esa entrega, no la ubicación guardada del cliente). Ven sus entregas del día. Si se cierra el navegador o se va la señal, el avance (fotos incluidas) se guarda en el teléfono y pueden continuar.
-- **Oficina (computadora):** tabla de entregas con filtros por fecha, chofer, cliente/factura y estatus; exportación a Excel (CSV); detalle de cada entrega con fotos y mapa; **Descargar PDF** del comprobante para adjuntarlo a un correo. Filtro por pago (pagado/crédito). Pestaña **Rutas** para planear el recorrido del día de un chofer (ver [Rutas](#rutas)). Pestañas para ver choferes, renombrar/fusionar clientes duplicados (y quitar la ubicación guardada de un cliente que se mudó) y agregar, renombrar o eliminar **Vehículos**. En **Clientes → Recordatorios…** se configuran los avisos de pago por correo o WhatsApp de las entregas a crédito, y en el detalle de una entrega a crédito está el botón **Marcar como pagado** (ver [Recordatorios de pago](#recordatorios-de-pago)). El dueño y los administradores tienen además la pestaña **Configuración**: datos de la empresa, usuarios y recordatorios.
-- **Vendedores (teléfono):** **Nueva visita** al llegar con un cliente o prospecto (elige el cliente y empieza la visita con su ubicación) y **Terminar visita** al irse, que abre el reporte de cómo fue; la oficina las ve desde que el vendedor llega en la pestaña **Visitas** (ver [Visitas de venta](#visitas-de-venta)).
+- **Oficina (computadora):** tabla de entregas con filtros por fecha, chofer, cliente/factura y estatus; exportación a Excel (CSV); detalle de cada entrega con fotos y mapa; **Descargar PDF** del comprobante para adjuntarlo a un correo. Filtro por pago (pagado/crédito). Pestaña **Rutas** para planear el recorrido del día de un chofer o de un vendedor (ver [Rutas](#rutas)). Pestañas para ver choferes, renombrar/fusionar clientes duplicados (y quitar la ubicación guardada de un cliente que se mudó) y agregar, renombrar o eliminar **Vehículos**. En **Clientes → Recordatorios…** se configuran los avisos de pago por correo o WhatsApp de las entregas a crédito, y en el detalle de una entrega a crédito está el botón **Marcar como pagado** (ver [Recordatorios de pago](#recordatorios-de-pago)). El dueño y los administradores tienen además la pestaña **Configuración**: datos de la empresa, usuarios y recordatorios.
+- **Vendedores (teléfono):** **Nueva visita** al llegar con un cliente o prospecto (elige el cliente y empieza la visita con su ubicación) y **Terminar visita** al irse, que abre el reporte de cómo fue; la oficina las ve desde que el vendedor llega en la pestaña **Visitas** (ver [Visitas de venta](#visitas-de-venta)). Si la oficina le armó una ruta, la ve en su inicio como **Tu ruta** (ver [Rutas](#rutas)).
 
 Stack: Vite + React + TypeScript, CSS Modules, Convex (base de datos, fotos y login con Google vía Convex Auth).
 
@@ -109,7 +109,7 @@ Después, agrega los vehículos en la pestaña **Vehículos**. Mientras no haya 
 
 ## Rutas
 
-En **Rutas → Nueva ruta** la oficina marca los clientes que toca visitar (en la lista o tocando sus puntos en el mapa), elige al chofer y crea la ruta.
+En **Rutas → Nueva ruta** la oficina marca los clientes que toca visitar (en la lista o tocando sus puntos en el mapa), elige al chofer o al vendedor y crea la ruta. Una ruta para un chofer es de entregas; una para un vendedor es de visitas (ver *Rutas de visitas* abajo).
 
 - **Base:** la primera vez hay que fijar la base (la bodega). Se puede **escribir la dirección o el nombre del lugar** y elegir una de las sugerencias de Google: el mapa se acerca ahí con un pin que se puede arrastrar (o hacer clic en el punto exacto) y la base se guarda al tocar **Fijar base aquí**. También se puede marcar directo en el mapa o usar la ubicación del navegador. Las rutas se ordenan saliendo de la base; **Volver a la base al final** la agrega como último destino.
 - **Orden de las paradas:** la app las ordena sola para recorrer menos, midiendo en línea recta (no conoce calles ni sentidos). Se puede cambiar a mano con las flechas; **Optimizar orden** vuelve al orden automático.
@@ -118,7 +118,13 @@ En **Rutas → Nueva ruta** la oficina marca los clientes que toca visitar (en l
 - **Editar:** mientras la ruta está activa, **Editar** abre la misma pantalla con sus paradas para agregar, quitar o reordenar, o cambiar de chofer. Sigue siendo la misma ruta: el chofer ve los cambios en su teléfono, vence cuando ya iba a vencer y las paradas ya entregadas siguen marcadas. Al guardar se abre de nuevo el mensaje para compartir, porque el enlace de Google Maps cambia con las paradas.
 - **Compartir:** al crear la ruta se abre un mensaje listo para WhatsApp con la lista de paradas y el enlace de Google Maps. El enlace no lleva punto de partida, para que Google Maps navegue desde donde esté el chofer. Google Maps acepta 10 paradas por enlace: una ruta más larga (máx. 25 paradas) lleva varios enlaces, uno por tramo. Las paradas seguidas que están en la misma ubicación van en el enlace como una sola, porque Google Maps no abre una ruta con una parada repetida.
 - **En el teléfono del chofer:** la ruta aparece en su pantalla de inicio como **Tu ruta**, también sin señal. Cada parada tiene **Navegar** y **Registrar entrega** (abre el asistente con el cliente ya elegido). Una parada se marca sola como entregada cuando se registra una entrega a ese cliente después de creada la ruta, de cualquier chofer.
-- **Vigencia:** el chofer ve la ruta durante 24 horas desde que se creó (`ROUTE_TTL_MS` en `convex/lib/routes.ts`). Después queda en la pestaña como *Vencida* y una tarea diaria (`convex/crons.ts`, 3:00 a.m.) la borra a los 30 días. Las entregas nunca se borran. **Usar de nuevo** abre una ruta nueva con las mismas paradas.
+- **Rutas de visitas:** en **Nueva ruta**, una empresa con choferes y vendedores que ya entraron a la app elige primero el **Tipo de ruta**, *Entregas (chofer)* o *Visitas (vendedor)*, y después a la persona, en una lista que solo trae a los de ese tipo. Con solo choferes o solo vendedores no se pregunta el tipo: aparece directo la lista de personas. Lo demás se arma, se ordena y se comparte igual. Lo que cambia:
+  - En el teléfono del vendedor aparece como **Tu ruta**, y cada parada tiene **Navegar** y **Registrar visita**, que abre la llegada con el cliente ya elegido, en el paso de la ubicación. Con una visita en curso (o sin su reporte) no se puede registrar otra parada: una visita a la vez.
+  - Una parada se marca sola como visitada cuando hay una visita a ese cliente después de creada la ruta, de cualquier vendedor, desde que llega (no hace falta el reporte). Una visita cancelada no cuenta. Las entregas no marcan paradas de una ruta de visitas, ni las visitas las de una ruta de entregas.
+  - Un **prospecto** no tiene ubicación guardada (las visitas no la guardan): para ponerlo en la ruta hay que darle una con el botón del pin.
+  - Al **editar**, si se cambia el tipo de ruta hay que elegir de nuevo a la persona; la ruta cambia de tipo, y sus paradas se cuentan desde entonces con las visitas (o las entregas).
+  - Las rutas creadas antes de que existieran las de visitas son de entregas; no hubo que migrar nada (`kind` en la tabla `routes`).
+- **Vigencia:** el chofer o el vendedor ve la ruta durante 24 horas desde que se creó (`ROUTE_TTL_MS` en `convex/lib/routes.ts`). Después queda en la pestaña como *Vencida* y una tarea diaria (`convex/crons.ts`, 3:00 a.m.) la borra a los 30 días. Las entregas nunca se borran. **Usar de nuevo** abre una ruta nueva con las mismas paradas.
 
 ### Llave de Google Maps
 
@@ -249,7 +255,7 @@ Cada empresa usa su propia cuenta de WhatsApp Business. WhatsApp solo permite qu
   | **Administrador** | Todo: el trabajo diario, los usuarios y la configuración de la empresa. |
   | **Oficina** | El trabajo diario: entregas, rutas, clientes, vehículos y pagos. No ve Configuración. |
   | **Chofer** | Registrar entregas desde su teléfono y ver sus rutas. |
-  | **Vendedor** | Registrar sus visitas a clientes y prospectos desde su teléfono. No registra entregas (ver [Visitas de venta](#visitas-de-venta)). |
+  | **Vendedor** | Registrar sus visitas a clientes y prospectos desde su teléfono y ver sus rutas. No registra entregas (ver [Visitas de venta](#visitas-de-venta)). |
 
   Cada persona tiene un solo rol: es chofer o vendedor, no ambos.
 
@@ -320,6 +326,7 @@ src/
   pages/admin/settings/  Configuración: Empresa, Usuarios, Recordatorios
   pages/login/     Entrar, sin acceso y crear empresa
   components/RouteMap.tsx  Mapa de la ruta (Google Maps)
+  components/RouteCard.tsx  "Tu ruta" en el teléfono del chofer y del vendedor
   lib/routeOrder.ts  Orden de las paradas de una ruta
   lib/geocode.ts   Búsqueda de direcciones (Google Places) para fijar la base
   lib/googleMaps.ts  Carga de Google Maps con la llave

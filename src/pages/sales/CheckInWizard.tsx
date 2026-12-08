@@ -1,5 +1,6 @@
-import { useMemo, useState } from "react";
-import { Link, Navigate, useNavigate } from "react-router-dom";
+import { useEffect, useMemo, useState } from "react";
+import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
+import type { Id } from "../../../convex/_generated/dataModel";
 import { normalizeKey } from "../../../convex/lib/text";
 import { ClientCombobox } from "../../components/ClientCombobox";
 import { CloseIcon } from "../../components/Icons";
@@ -31,8 +32,14 @@ export function CheckInWizard({ clients }: { clients: VisitClientList | undefine
   const outbox = useVisitsOutbox()!;
   const { active, waiting } = outbox;
 
-  const [draft, setDraft] = useState<CheckInDraft>({ clientName: "" });
-  const [stepKey, setStepKey] = useState<CheckInStepKey>("client");
+  // Set when they tapped "Registrar visita" on a stop of their route: the
+  // client is already chosen, so it starts at the next step.
+  const routeClient = (
+    useLocation().state as { client?: { clientId: Id<"clients">; clientName: string } } | null
+  )?.client;
+
+  const [draft, setDraft] = useState<CheckInDraft>(routeClient ?? { clientName: "" });
+  const [stepKey, setStepKey] = useState<CheckInStepKey>(routeClient ? "location" : "client");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -40,6 +47,14 @@ export function CheckInWizard({ clients }: { clients: VisitClientList | undefine
     () => withPendingProspects(clients, active ? [...waiting, active] : waiting),
     [clients, waiting, active],
   );
+
+  // A client that came from a route stop has no type yet: it is set once the
+  // list knows them (right away, unless the list isn't on the phone yet).
+  useEffect(() => {
+    if (!draft.clientId || draft.type) return;
+    const client = clientOptions?.find((c) => c._id === draft.clientId);
+    if (client) setDraft((d) => ({ ...d, type: visitTypeFor(client, Date.now()) }));
+  }, [draft.clientId, draft.type, clientOptions]);
 
   if (!outbox.loaded) return <FullScreenSpinner />;
   // There is a visit to finish first. Not while confirming: by then the new one is the active one.

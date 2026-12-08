@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import { api } from "../../../convex/_generated/api";
 import { InstallBanner } from "../../components/InstallBanner";
 import { CheckIcon, PlusIcon, UploadIcon } from "../../components/Icons";
+import { RouteCard, type RouteStop } from "../../components/RouteCard";
 import { CenteredSpinner, Spinner } from "../../components/Spinner";
 import { StatusBadge } from "../../components/StatusBadge";
 import { formatLongDate, formatShort, formatTime, isoDate, startOfDay } from "../../lib/dates";
@@ -10,14 +11,12 @@ import { clearDraft, draftHasContent, loadDraft, type Draft } from "../../lib/dr
 import type { Me } from "../../lib/me";
 import { invoiceLabel, type OutboxItem } from "../../lib/outbox";
 import { useOutbox } from "../../lib/OutboxProvider";
-import type { DriverRoute } from "../../lib/routes";
 import { useCachedQuery } from "../../lib/useCachedQuery";
 import type { ClientListState } from "../../lib/useClientList";
 import { useNow } from "../../lib/useNow";
 import { useOnline } from "../../lib/useOnline";
 import type { Vehicle } from "../../lib/useVehicleList";
 import styles from "./DriverHomePage.module.css";
-import { RouteCard } from "./RouteCard";
 
 type SavedToast = { saved: string; queued?: boolean };
 
@@ -66,7 +65,7 @@ export function DriverHomePage({
   const routes = useCachedQuery(api.routes.listMine, {}, `routes:${me._id}`);
   const activeRoutes = (routes ?? []).filter((r) => r.expiresAt > now);
 
-  async function registerStop(stop: DriverRoute["stops"][number]) {
+  async function registerStop(stop: RouteStop) {
     if (draft && draft.clientId !== stop.clientId) {
       const unfinished = draft.clientName ? ` de ${draft.clientName}` : "";
       if (
@@ -123,7 +122,11 @@ export function DriverHomePage({
         <RouteCard
           key={route._id}
           route={route}
-          waiting={waiting}
+          waiting={waiting.map((item) => ({
+            clientId: item.clientId,
+            clientName: item.clientName,
+            at: item.deliveredAt,
+          }))}
           onRegister={(stop) => void registerStop(stop)}
         />
       ))}

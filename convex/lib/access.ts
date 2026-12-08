@@ -115,8 +115,8 @@ export const requireAdmin = (ctx: QueryCtx, capability: "manageUsers" | "manageC
   requireCapability(ctx, capability);
 
 /**
- * Registering deliveries and what that needs (clients, vehicles, routes): the
- * drivers, and the office, who sometimes deliver too.
+ * Registering deliveries and what that needs (clients, vehicles): the drivers,
+ * and the office, who sometimes deliver too.
  */
 export async function requireDelivery(ctx: QueryCtx) {
   const viewer = await requireUser(ctx);
