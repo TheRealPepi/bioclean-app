@@ -1,4 +1,4 @@
-/* What the visit wizard adds to the delivery wizard's steps (../driver/steps.module.css). */
+/* What the visit wizard adds to the steps the wizards share (components/WizardSteps.module.css). */
 
 .fields {
   display: grid;

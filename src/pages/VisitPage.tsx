@@ -1,22 +1,20 @@
 import { useQuery } from "convex/react";
-import { useState } from "react";
 import { Link, useLocation, useParams } from "react-router-dom";
 import { api } from "../../convex/_generated/api";
 import { distanceMeters, isFarApart } from "../../convex/lib/geo";
 import { ChevronLeftIcon, ExternalIcon } from "../components/Icons";
-import { Lightbox } from "../components/Lightbox";
+import { LocationMap, PhotoGrid } from "../components/Proof";
 import { CenteredSpinner } from "../components/Spinner";
-import { VisitResultBadge, VisitStatusBadge } from "../components/VisitResultBadge";
+import { VisitOutcomeBadge } from "../components/VisitResultBadge";
 import { formatIsoLong, formatLongDate, formatTime } from "../lib/dates";
-import { googleMapsUrl, osmEmbedUrl } from "../lib/maps";
+import { googleMapsUrl } from "../lib/maps";
 import { useNow } from "../lib/useNow";
 import {
-  departureUnrecorded,
   formatAmount,
   formatDuration,
   VISIT_REJECTION_LABEL,
   VISIT_TYPE_LABEL,
-  visitStatus,
+  visitDurationLabel,
 } from "../lib/visit";
 import base from "./DeliveryPage.module.css";
 import styles from "./VisitPage.module.css";
@@ -33,7 +31,6 @@ export function VisitPage({ home }: { home: string }) {
   const backTo = (location.state as { from?: string } | null)?.from ?? home;
   const visit = useQuery(api.visits.get, { id });
   const now = useNow();
-  const [lightbox, setLightbox] = useState<{ url: string; caption: string } | null>(null);
 
   const back = (
     <Link to={backTo} className={base.back}>
@@ -60,6 +57,8 @@ export function VisitPage({ home }: { home: string }) {
     ...(visit.cardPhotoUrl ? [{ caption: "Tarjeta de presentación", url: visit.cardPhotoUrl }] : []),
   ];
   const noReport = discarded ? "La visita se canceló sin reporte." : "Sin reporte todavía.";
+  // Of one they haven't left, as far as anyone knows: "en visita", "salida sin registrar".
+  const stillOpen = visit.leftAt === null ? visitDurationLabel(visit, now).toLowerCase() : "";
 
   return (
     <div className={base.page}>
@@ -89,13 +88,7 @@ export function VisitPage({ home }: { home: string }) {
             <span>{formatLongDate(visit.arrivedAt)}</span>
             <span>
               {formatTime(visit.arrivedAt)}
-              {visit.leftAt !== null
-                ? ` a ${formatTime(visit.leftAt)}`
-                : discarded
-                  ? ""
-                  : departureUnrecorded(visit, now)
-                    ? " · salida sin registrar"
-                    : " · en visita"}
+              {visit.leftAt !== null ? ` a ${formatTime(visit.leftAt)}` : stillOpen && ` · ${stillOpen}`}
             </span>
             {visit.leftAt !== null && (
               <span>Duración: {formatDuration(visit.leftAt - visit.arrivedAt)}</span>
@@ -107,12 +100,7 @@ export function VisitPage({ home }: { home: string }) {
           </div>
         </div>
         <div className={base.heroSide}>
-          {/* How it ended, once they said; until then, how far along it is. */}
-          {visit.result && !discarded ? (
-            <VisitResultBadge result={visit.result} large />
-          ) : (
-            <VisitStatusBadge status={visitStatus(visit, now)} large />
-          )}
+          <VisitOutcomeBadge visit={visit} now={now} large />
           {visit.orderAmount !== null && (
             <span className={styles.amount}>{formatAmount(visit.orderAmount)}</span>
           )}
@@ -159,22 +147,7 @@ export function VisitPage({ home }: { home: string }) {
         <section className={`card ${base.section}`}>
           <h2 className={base.sectionTitle}>Ubicación al llegar</h2>
           {arrival ? (
-            <>
-              <iframe
-                className={base.map}
-                title="Mapa de la ubicación de la visita"
-                src={osmEmbedUrl(arrival)}
-                loading="lazy"
-              />
-              <div className={base.mapFooter}>
-                <a href={googleMapsUrl(arrival)} target="_blank" rel="noreferrer">
-                  Abrir en Google Maps <ExternalIcon size={14} />
-                </a>
-                {arrival.accuracy !== undefined && (
-                  <span className={base.accuracy}>Precisión ±{Math.round(arrival.accuracy)} m</span>
-                )}
-              </div>
-            </>
+            <LocationMap point={arrival} title="Mapa de la ubicación de la visita" />
           ) : (
             <p className={base.empty}>El teléfono no obtuvo la ubicación al llegar.</p>
           )}
@@ -203,27 +176,8 @@ export function VisitPage({ home }: { home: string }) {
 
       <section className={`card ${base.section}`}>
         <h2 className={base.sectionTitle}>Fotos</h2>
-        {reported ? (
-          <div className={base.photos}>
-            {photos.map(({ caption, url }) => (
-              <figure key={caption} className={base.photo}>
-                {url ? (
-                  <button type="button" onClick={() => setLightbox({ url, caption })}>
-                    <img src={url} alt={caption} loading="lazy" />
-                  </button>
-                ) : (
-                  <div className={base.photoMissing}>No disponible</div>
-                )}
-                <figcaption>{caption}</figcaption>
-              </figure>
-            ))}
-            </div>
-        ) : (
-          <p className={base.empty}>{noReport}</p>
-        )}
+        {reported ? <PhotoGrid photos={photos} /> : <p className={base.empty}>{noReport}</p>}
       </section>
-
-      {lightbox && <Lightbox {...lightbox} onClose={() => setLightbox(null)} />}
     </div>
   );
 }

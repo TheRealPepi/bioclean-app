@@ -3,14 +3,14 @@ import { useState } from "react";
 import { Link, useLocation, useParams } from "react-router-dom";
 import { api } from "../../convex/_generated/api";
 import { ChevronLeftIcon, DownloadIcon, ExternalIcon } from "../components/Icons";
-import { Lightbox } from "../components/Lightbox";
+import { LocationMap, PhotoGrid } from "../components/Proof";
 import { CenteredSpinner, Spinner } from "../components/Spinner";
 import { PaymentBadge } from "../components/PaymentBadge";
 import { StatusBadge } from "../components/StatusBadge";
 import { formatDay, formatLongDate, formatTime, startOfDay } from "../lib/dates";
 import { errorMessage } from "../lib/errors";
 import { distanceMeters } from "../../convex/lib/geo";
-import { googleMapsUrl, osmEmbedUrl } from "../lib/maps";
+import { googleMapsUrl } from "../lib/maps";
 import {
   LOCATION_SOURCE_LABEL,
   REMINDER_CHANNEL_LABEL,
@@ -28,7 +28,6 @@ export function DeliveryPage() {
   const location = useLocation();
   const backTo = (location.state as { from?: string } | null)?.from ?? "/";
   const delivery = useQuery(api.deliveries.get, { id });
-  const [lightbox, setLightbox] = useState<{ url: string; caption: string } | null>(null);
 
   const back = (
     <Link to={backTo} className={styles.back}>
@@ -133,22 +132,7 @@ export function DeliveryPage() {
               {LOCATION_SOURCE_LABEL[delivery.locationSource]}
             </p>
           )}
-          <iframe
-            className={styles.map}
-            title="Mapa de la ubicación de entrega"
-            src={osmEmbedUrl(delivery.location)}
-            loading="lazy"
-          />
-          <div className={styles.mapFooter}>
-            <a href={googleMapsUrl(delivery.location)} target="_blank" rel="noreferrer">
-              Abrir en Google Maps <ExternalIcon size={14} />
-            </a>
-            {delivery.location.accuracy !== undefined && (
-              <span className={styles.accuracy}>
-                Precisión ±{Math.round(delivery.location.accuracy)} m
-              </span>
-            )}
-          </div>
+          <LocationMap point={delivery.location} title="Mapa de la ubicación de entrega" />
           {delivery.driverPosition && (
             <p className={styles.driverPosition}>
               Posición del chofer al registrar: a{" "}
@@ -186,23 +170,8 @@ export function DeliveryPage() {
 
       <section className={`card ${styles.section}`}>
         <h2 className={styles.sectionTitle}>Fotos</h2>
-        <div className={styles.photos}>
-          {photos.map(({ caption, url }) => (
-            <figure key={caption} className={styles.photo}>
-              {url ? (
-                <button type="button" onClick={() => setLightbox({ url, caption })}>
-                  <img src={url} alt={caption} loading="lazy" />
-                </button>
-              ) : (
-                <div className={styles.photoMissing}>No disponible</div>
-              )}
-              <figcaption>{caption}</figcaption>
-            </figure>
-          ))}
-        </div>
+        <PhotoGrid photos={photos} />
       </section>
-
-      {lightbox && <Lightbox {...lightbox} onClose={() => setLightbox(null)} />}
     </div>
   );
 }

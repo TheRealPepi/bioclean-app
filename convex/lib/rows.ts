@@ -7,7 +7,7 @@ import type { Doc } from "../_generated/dataModel";
 export const deliveredAt = (d: Doc<"deliveries">) => d.deliveredAt ?? d._creationTime;
 
 /** "posible_duplicado" wins: it's the one the office has to look at. */
-export function deliveryRepeat(d: Doc<"deliveries">) {
+function deliveryRepeat(d: Doc<"deliveries">) {
   const repeats = (d.invoices ?? []).map((i) => i.repeat);
   if (repeats.includes("posible_duplicado")) return "posible_duplicado" as const;
   if (repeats.includes("seguimiento")) return "seguimiento" as const;

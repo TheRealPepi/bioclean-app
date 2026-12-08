@@ -33,7 +33,8 @@ export type LocalVisit = ReportDraft & {
   /** Who they're visiting. A name without `clientId` is a new prospect, or one still to upload. */
   clientId?: Id<"clients">;
   clientName: string;
-  type: VisitType;
+  /** Missing when the phone didn't know the client on arriving: the server sets it then. */
+  type?: VisitType;
   /** When they tapped "Terminar visita", and where the phone was, if it could tell in time. */
   leftAt?: number;
   leftLocation?: LatLng;
@@ -100,7 +101,7 @@ export const newLocalVisit = (
   location: checkIn.location,
   ...(checkIn.clientId ? { clientId: checkIn.clientId } : {}),
   clientName: checkIn.clientName,
-  type: checkIn.type,
+  ...(checkIn.type ? { type: checkIn.type } : {}),
   ...emptyReport(),
   updatedAt: now,
 });
@@ -155,6 +156,35 @@ export function saveReport(
   };
 }
 
+/**
+ * The report as it stands in a visit: everything that isn't the visit's own,
+ * so a field added to `ReportDraft` is never left behind.
+ */
+export function reportOf(visit: LocalVisit): ReportDraft {
+  const {
+    version,
+    id,
+    userId,
+    arrivedAt,
+    location,
+    clientId,
+    clientName,
+    type,
+    leftAt,
+    leftLocation,
+    departureMissed,
+    discardedAt,
+    reportSavedAt,
+    uploads,
+    sentFacts,
+    reportSent,
+    error,
+    updatedAt,
+    ...report
+  } = visit;
+  return report;
+}
+
 // ───── Where a visit stands ─────
 
 /**
@@ -170,6 +200,24 @@ export const isActive = (v: LocalVisit) =>
  */
 export const canArrive = (active: LocalVisit | undefined) =>
   active === undefined || active.reportSavedAt !== undefined;
+
+/**
+ * "Empezar visita", given the visits on the phone: the ones to save together,
+ * or null if there is a visit to finish first (nothing is done then). Arriving
+ * here says they left the place before, whenever that was.
+ */
+export function arrival(
+  visits: LocalVisit[],
+  userId: string,
+  now: number,
+  checkIn: CheckIn,
+  id?: string,
+): LocalVisit[] | null {
+  const current = visits.find(isActive);
+  if (!canArrive(current)) return null;
+  const visit = newLocalVisit(userId, now, checkIn, id);
+  return current ? [markMissed(current, now), visit] : [visit];
+}
 
 /** Open for so long that "Terminar visita" would no longer say when they left. */
 export const visitIsStale = (v: LocalVisit, now: number) =>
@@ -187,7 +235,8 @@ export function visitFacts(v: LocalVisit): RecordArgs {
     arrivedAt: v.arrivedAt,
     // The two below are only missing in a visit from before the check-in asked for them.
     ...(v.location ? { location: v.location } : {}),
-    ...(v.clientName ? { clientName: v.clientName, type: v.type } : {}),
+    ...(v.clientName ? { clientName: v.clientName } : {}),
+    ...(v.clientName && v.type ? { type: v.type } : {}),
     ...(v.clientId ? { clientId: v.clientId } : {}),
     ...(v.leftAt !== undefined ? { leftAt: v.leftAt } : {}),
     ...(v.leftLocation ? { leftLocation: v.leftLocation } : {}),
@@ -210,7 +259,6 @@ export function visitReportArgs(v: LocalVisit): ReportArgs {
     ...visitFacts(v),
     reportedAt: v.reportSavedAt!,
     clientName: v.clientName,
-    type: v.type,
     storefrontPhotoId: v.uploads!.storefront.photoId!,
     ...(v.uploads!.card ? { cardPhotoId: v.uploads!.card.photoId! } : {}),
     contact: { ...v.contact },

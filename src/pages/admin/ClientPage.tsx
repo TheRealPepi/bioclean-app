@@ -10,15 +10,16 @@ import { PaymentBadge } from "../../components/PaymentBadge";
 import { RepeatBadge } from "../../components/RepeatBadge";
 import { CenteredSpinner } from "../../components/Spinner";
 import { StatusBadge } from "../../components/StatusBadge";
-import { VisitResultBadge, VisitStatusBadge } from "../../components/VisitResultBadge";
+import { LocationMap } from "../../components/Proof";
+import { VisitOutcomeBadge } from "../../components/VisitResultBadge";
 import { CLIENT_STATUS_META, clientStatus } from "../../lib/clientStatus";
 import { formatDay, formatIsoLong, formatShort, isoDate } from "../../lib/dates";
 import { errorMessage } from "../../lib/errors";
 import { googleMapsKey } from "../../lib/googleMaps";
-import { googleMapsUrl, osmEmbedUrl } from "../../lib/maps";
+import { listLink } from "../../lib/listLink";
 import { NOTIFY_LABEL } from "../../lib/payment";
 import { useNow } from "../../lib/useNow";
-import { formatAmount, VISIT_TYPE_LABEL, visitStatus } from "../../lib/visit";
+import { formatAmount, VISIT_TYPE_LABEL } from "../../lib/visit";
 import base from "../DeliveryPage.module.css";
 import {
   BillingDialog,
@@ -123,11 +124,11 @@ function Loaded({
   // From its first one: the lists open on everything the client has.
   const deliveriesLink =
     profile.firstDeliveryAt !== null
-      ? `/entregas?cliente=${client._id}&desde=${isoDate(profile.firstDeliveryAt)}&hasta=${today}`
+      ? listLink("entregas", { cliente: client._id, desde: isoDate(profile.firstDeliveryAt), hasta: today })
       : null;
   const visitsLink =
     profile.firstVisitAt !== null
-      ? `/visitas?cliente=${client._id}&desde=${isoDate(profile.firstVisitAt)}&hasta=${today}`
+      ? listLink("visitas", { cliente: client._id, desde: isoDate(profile.firstVisitAt), hasta: today })
       : null;
 
   const act = (action: Promise<unknown>) => void action.catch((e) => alert(errorMessage(e)));
@@ -252,12 +253,7 @@ function Loaded({
                     {v.type ? VISIT_TYPE_LABEL[v.type] : "—"}
                   </td>
                   <td>
-                    {/* How it ended, once they said; until then, how far along it is. */}
-                    {v.result ? (
-                      <VisitResultBadge result={v.result} />
-                    ) : (
-                      <VisitStatusBadge status={visitStatus(v, now)} />
-                    )}
+                    <VisitOutcomeBadge visit={v} now={now} />
                     {v.orderAmount !== null && (
                       <span className={styles.below}>
                         <strong>{formatAmount(v.orderAmount)}</strong>
@@ -293,7 +289,9 @@ function Loaded({
 
       <section className={`card ${base.hero}`}>
         <div className={styles.heroMain}>
-          <div className={base.eyebrow}>{client.prospect ? "Prospecto" : "Cliente"}</div>
+          <div className={base.eyebrow}>
+            {client.prospect ? CLIENT_STATUS_META.prospecto.label : "Cliente"}
+          </div>
           {renaming ? (
             <div className={styles.rename}>
               <RenameClientForm client={client} onDone={() => setRenaming(false)} />
@@ -419,24 +417,7 @@ function Loaded({
               <ClientLocationEditor client={client} onDone={() => setLocating(false)} />
             </Suspense>
           ) : client.location ? (
-            <>
-              <iframe
-                className={base.map}
-                title="Mapa de la ubicación del cliente"
-                src={osmEmbedUrl(client.location)}
-                loading="lazy"
-              />
-              <div className={base.mapFooter}>
-                <a href={googleMapsUrl(client.location)} target="_blank" rel="noreferrer">
-                  Abrir en Google Maps <ExternalIcon size={14} />
-                </a>
-                {client.location.accuracy !== undefined && (
-                  <span className={base.accuracy}>
-                    Precisión ±{Math.round(client.location.accuracy)} m
-                  </span>
-                )}
-              </div>
-            </>
+            <LocationMap point={client.location} title="Mapa de la ubicación del cliente" />
           ) : (
             <p className={base.empty}>
               Sin ubicación guardada. Se guarda sola en su primera entrega.

@@ -3,13 +3,12 @@ import { expect, test } from "vitest";
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { isoDate, shiftDays } from "./lib/dates";
-import { DRIVER_EMAIL, FAR, HERE, setupVisits } from "./test.setup";
+import { ANY_TIME, DRIVER_EMAIL, FAR, HERE, setupVisits } from "./test.setup";
 
 // Two companies that use the app the same way: the same client name, factura
 // number and vehicle name, and a salesperson visiting that client. Nothing one
 // of them does can show or change what belongs to the other.
 
-const ANY_TIME = { from: 0, to: Number.MAX_SAFE_INTEGER };
 const TABLES = [
   "clients",
   "vehicles",
@@ -23,18 +22,19 @@ const TABLES = [
 
 async function setupTwoCompanies() {
   const base = await setupVisits();
-  const { t, companyId, otherCompanyId, driverId, rivalDriverId, deliveryArgs, visitArgs } = base;
+  const { t, companyId, otherCompanyId, driverId, rivalDriverId, salesId, rivalSalesId } = base;
+  const { deliveryArgs, visitArgs } = base;
   const { asAdmin, asDriver, asSales, asRivalAdmin, asRivalDriver, asRivalSales } = base;
 
   /**
-   * A vehicle, a credit delivery to "Hotel Cozumel", a route to it, a reminder
-   * in its log and a salesperson's visit to it.
+   * A vehicle, a credit delivery to "Hotel Cozumel", a driver's route to it
+   * and a salesperson's, a reminder in its log and a salesperson's visit to it.
    */
   const work = async (
     office: typeof asAdmin,
     driver: typeof asDriver,
     sales: typeof asSales,
-    ids: { companyId: Id<"companies">; driverId: Id<"users"> },
+    ids: { companyId: Id<"companies">; driverId: Id<"users">; salesId: Id<"users"> },
   ) => {
     const vehicleId = await office.mutation(api.vehicles.create, { name: "Camioneta 1" });
     const deliveryId = await driver.mutation(
@@ -55,6 +55,11 @@ async function setupTwoCompanies() {
       stops: [{ clientId }],
       returnToBase: false,
     });
+    const salesRouteId = await office.mutation(api.routes.create, {
+      driverId: ids.salesId,
+      stops: [{ clientId }],
+      returnToBase: false,
+    });
     await t.mutation(internal.reminders.record, {
       companyId: ids.companyId,
       clientId,
@@ -69,13 +74,14 @@ async function setupTwoCompanies() {
       api.visits.report,
       await visitArgs({ clientId, clientRequestId: "phone-1" }),
     );
-    return { companyId: ids.companyId, vehicleId, deliveryId, clientId, routeId, visitId };
+    return { companyId: ids.companyId, vehicleId, deliveryId, clientId, routeId, salesRouteId, visitId };
   };
 
-  const ours = await work(asAdmin, asDriver, asSales, { companyId, driverId });
+  const ours = await work(asAdmin, asDriver, asSales, { companyId, driverId, salesId });
   const theirs = await work(asRivalAdmin, asRivalDriver, asRivalSales, {
     companyId: otherCompanyId,
     driverId: rivalDriverId,
+    salesId: rivalSalesId,
   });
 
   /** Every row of a company, to check later that nothing changed. */
@@ -120,10 +126,11 @@ test("two companies with the same client, factura and vehicle names each see onl
     vehicles: [ours.vehicleId],
     deliveries: [ours.deliveryId],
     mine: [ours.deliveryId],
-    routes: [ours.routeId],
+    // Newest first.
+    routes: [ours.salesRouteId, ours.routeId],
+    // Each one gets the route that is theirs, and of their kind.
     myRoutes: [ours.routeId],
-    // The route is the driver's.
-    salesRoutes: [],
+    salesRoutes: [ours.salesRouteId],
     drivers: ["Chofer Dos", "Chofer Uno"],
     reminders: [{ to: "pagos@hotel.mx" }],
     visits: [ours.visitId],
@@ -138,10 +145,9 @@ test("two companies with the same client, factura and vehicle names each see onl
     vehicles: [theirs.vehicleId],
     deliveries: [theirs.deliveryId],
     mine: [theirs.deliveryId],
-    routes: [theirs.routeId],
+    routes: [theirs.salesRouteId, theirs.routeId],
     myRoutes: [theirs.routeId],
-    // The route is the driver's.
-    salesRoutes: [],
+    salesRoutes: [theirs.salesRouteId],
     drivers: ["Chofer Rival"],
     // Our client's reminder log, asked by them.
     reminders: [],
@@ -165,8 +171,10 @@ test("two companies with the same client, factura and vehicle names each see onl
   const mine = await everythingOf(companyId);
   const others = await everythingOf(otherCompanyId);
   for (const table of ["clients", "vehicles", "deliveries", "invoiceNumbers", "routes", "reminders", "visits"]) {
-    expect(mine[table], table).toHaveLength(1);
-    expect(others[table], table).toHaveLength(1);
+    // One of each, and two routes: the driver's and the salesperson's.
+    const count = table === "routes" ? 2 : 1;
+    expect(mine[table], table).toHaveLength(count);
+    expect(others[table], table).toHaveLength(count);
   }
 });
 
@@ -255,6 +263,11 @@ test("another company's ids behave like ones that don't exist, and nothing of ou
     rival.mutation(api.routes.update, { ...route, routeId: ours.routeId, driverId }),
   ).rejects.toThrow("Esa ruta ya no existe");
   await rival.mutation(api.routes.remove, { routeId: ours.routeId });
+  // The salesperson's route is no more theirs to touch than the driver's.
+  await expect(
+    rival.mutation(api.routes.update, { ...route, routeId: ours.salesRouteId, driverId: base.rivalSalesId }),
+  ).rejects.toThrow("Esa ruta ya no existe");
+  await rival.mutation(api.routes.remove, { routeId: ours.salesRouteId });
 
   // Users.
   await expect(

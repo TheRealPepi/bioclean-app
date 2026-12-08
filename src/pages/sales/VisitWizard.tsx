@@ -1,16 +1,22 @@
 import { useEffect, useState } from "react";
-import { Link, Navigate, useNavigate } from "react-router-dom";
-import { CloseIcon } from "../../components/Icons";
+import { Navigate, useNavigate } from "react-router-dom";
 import { PhotoCapture } from "../../components/PhotoCapture";
-import { FullScreenSpinner, Spinner } from "../../components/Spinner";
+import { FullScreenSpinner } from "../../components/Spinner";
+import { WizardFrame } from "../../components/WizardFrame";
 import { isoDate } from "../../lib/dates";
-import { hasDeparted, isActive, listLocalVisits, type LocalVisit, type ReportDraft } from "../../lib/localVisit";
+import {
+  hasDeparted,
+  isActive,
+  listLocalVisits,
+  reportOf,
+  type LocalVisit,
+  type ReportDraft,
+} from "../../lib/localVisit";
 import type { Me } from "../../lib/me";
 import { PhotoReadError } from "../../lib/outbox";
 import { useOnline } from "../../lib/useOnline";
 import { useVisitsOutbox } from "../../lib/VisitsOutboxProvider";
 import { visitStepProblem, visitSteps, type VisitStepKey } from "../../lib/visitSteps";
-import frame from "../driver/NewDeliveryWizard.module.css";
 import { ContactStep, FinishStep, NextStep, ResultStep } from "./steps";
 
 /** The report is filled in once the visit ended ("Terminar visita"), and only until it is saved. */
@@ -72,16 +78,7 @@ export function VisitWizard({ me }: { me: Me }) {
     setBusy(true);
     setError(null);
     try {
-      await outbox.saveReport(v.id, {
-        step: v.step,
-        photos: v.photos,
-        contact: v.contact,
-        result: v.result,
-        orderAmount: v.orderAmount,
-        rejectionReason: v.rejectionReason,
-        nextStep: v.nextStep,
-        followUpOn: v.followUpOn,
-      });
+      await outbox.saveReport(v.id, reportOf(v));
     } catch (e) {
       setError(
         e instanceof PhotoReadError
@@ -103,104 +100,58 @@ export function VisitWizard({ me }: { me: Me }) {
   }
 
   return (
-    <div className={frame.wizard}>
-      <header className={frame.header}>
-        <div className={frame.headerRow}>
-          <Link to="/" className={frame.close} aria-label="Salir (tu avance se guarda)">
-            <CloseIcon size={22} />
-          </Link>
-          <div className={frame.headerText}>
-            <strong>Reporte de la visita</strong>
-            <span>
-              {visit.clientName && `${visit.clientName} · `}Paso {stepIndex + 1} de {steps.length}
-            </span>
-          </div>
-        </div>
-        <div className={frame.progress}>
-          <div style={{ width: `${((stepIndex + 1) / steps.length) * 100}%` }} />
-        </div>
-      </header>
+    <WizardFrame
+      title="Reporte de la visita"
+      detail={visit.clientName}
+      closeLabel="Salir (tu avance se guarda)"
+      stepIndex={stepIndex}
+      stepCount={steps.length}
+      heading={step.title}
+      hint={step.hint}
+      error={error}
+      busy={busy}
+      saveLabel="Guardar reporte"
+      onBack={stepIndex > 0 ? () => goTo(steps[stepIndex - 1].key) : undefined}
+      onNext={next}
+    >
+      {step.key === "storefront" && (
+        <PhotoCapture
+          alt="Fachada del negocio"
+          label="Tomar foto de la fachada"
+          value={visit.photos.storefront}
+          onChange={(storefront) => patch({ photos: { ...visit.photos, storefront } })}
+        />
+      )}
 
-      <main className={frame.body}>
-        <h1 className={frame.title}>{step.title}</h1>
-        {step.hint && <p className={frame.hint}>{step.hint}</p>}
+      {step.key === "contact" && (
+        <ContactStep
+          value={visit.contact}
+          card={visit.photos.card}
+          onChange={(contact) => patch({ contact })}
+          onCard={(card) => patch({ photos: { ...visit.photos, card } })}
+        />
+      )}
 
-        {step.key === "storefront" && (
-          <PhotoCapture
-            alt="Fachada del negocio"
-            label="Tomar foto de la fachada"
-            value={visit.photos.storefront}
-            onChange={(storefront) => patch({ photos: { ...visit.photos, storefront } })}
-          />
-        )}
+      {step.key === "result" && <ResultStep value={visit} onChange={patch} />}
 
-        {step.key === "contact" && (
-          <ContactStep
-            value={visit.contact}
-            card={visit.photos.card}
-            onChange={(contact) => patch({ contact })}
-            onCard={(card) => patch({ photos: { ...visit.photos, card } })}
-          />
-        )}
+      {step.key === "next" && visit.result && visit.result !== "no_interesado" && (
+        <NextStep
+          result={visit.result}
+          visitDay={context.visitDay}
+          value={visit}
+          onChange={patch}
+        />
+      )}
 
-        {step.key === "result" && <ResultStep value={visit} onChange={patch} />}
-
-        {step.key === "next" && visit.result && visit.result !== "no_interesado" && (
-          <NextStep
-            result={visit.result}
-            visitDay={context.visitDay}
-            value={visit}
-            onChange={patch}
-          />
-        )}
-
-        {step.key === "finish" && (
-          <FinishStep
-            draft={visit}
-            client={visit}
-            arrivedAt={visit.arrivedAt}
-            leftAt={visit.leftAt}
-            onEdit={goTo}
-          />
-        )}
-
-        {error && (
-          <p className={frame.error} role="alert">
-            {error}
-          </p>
-        )}
-      </main>
-
-      <footer className={frame.footer}>
-        {stepIndex > 0 && (
-          <button
-            type="button"
-            className="btn btn-ghost btn-lg"
-            onClick={() => goTo(steps[stepIndex - 1].key)}
-            disabled={busy}
-          >
-            Atrás
-          </button>
-        )}
-        <button
-          type="button"
-          className={`btn btn-primary btn-lg ${frame.next}`}
-          onClick={next}
-          disabled={busy}
-        >
-          {isLast ? (
-            busy ? (
-              <>
-                <Spinner size={20} light /> Guardando…
-              </>
-            ) : (
-              "Guardar reporte"
-            )
-          ) : (
-            "Siguiente"
-          )}
-        </button>
-      </footer>
-    </div>
+      {step.key === "finish" && (
+        <FinishStep
+          draft={visit}
+          client={visit}
+          arrivedAt={visit.arrivedAt}
+          leftAt={visit.leftAt}
+          onEdit={goTo}
+        />
+      )}
+    </WizardFrame>
   );
 }

@@ -6,6 +6,7 @@ import {
   VISIT_STATUSES,
   VISIT_TYPES,
   visitStatus,
+  visitTypeFor,
   type VisitProgress,
   type VisitRejection,
   type VisitResult,
@@ -13,7 +14,15 @@ import {
   type VisitType,
 } from "../../convex/lib/visits";
 
-export { departureUnrecorded, VISIT_REJECTIONS, VISIT_RESULTS, VISIT_STATUSES, VISIT_TYPES, visitStatus };
+export {
+  departureUnrecorded,
+  VISIT_REJECTIONS,
+  VISIT_RESULTS,
+  VISIT_STATUSES,
+  VISIT_TYPES,
+  visitStatus,
+  visitTypeFor,
+};
 export type { VisitProgress, VisitRejection, VisitResult, VisitStatus, VisitType };
 
 type ResultMeta = { label: string; fg: string; bg: string };
@@ -62,6 +71,25 @@ export function isVisitType(value: string | null): value is VisitType {
 
 export function isVisitStatus(value: string | null): value is VisitStatus {
   return value !== null && value in VISIT_STATUS_META;
+}
+
+/** How a visit ended, for one that did: one without its report, or discarded, has no result to show. */
+export const visitOutcome = (visit: {
+  result?: VisitResult | null;
+  discardedAt?: number | null;
+}): VisitResult | null => (visit.discardedAt == null ? (visit.result ?? null) : null);
+
+/** How many visits ended each way, and how many there are in all: what the filter chips show. */
+export function countVisitResults(
+  visits: Iterable<Parameters<typeof visitOutcome>[0]>,
+): Record<VisitResult, number> & { all: number } {
+  const counts = { pedido: 0, cotizacion: 0, muestra: 0, volver: 0, no_interesado: 0, all: 0 };
+  for (const visit of visits) {
+    const outcome = visitOutcome(visit);
+    if (outcome) counts[outcome]++;
+    counts.all++;
+  }
+  return counts;
 }
 
 /** Same CSS custom properties as the status badge, so it can reuse its styles. */

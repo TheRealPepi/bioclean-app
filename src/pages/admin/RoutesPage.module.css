@@ -137,42 +137,6 @@ textarea.message {
 }
 
 /* Which clients are listed and dotted on the map: all, or those of one status. */
-.categoryChips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 10px;
-}
-
-.categoryChip {
-  --status-fg: var(--text);
-  --status-bg: var(--surface-muted);
-  display: inline-flex;
-  align-items: baseline;
-  gap: 6px;
-  padding: 4px 10px;
-  border: 2px solid transparent;
-  border-radius: 999px;
-  background: var(--status-bg);
-  color: var(--status-fg);
-  font-size: 13px;
-  font-weight: 600;
-  transition: border-color 0.15s;
-}
-
-.categoryChip strong {
-  font-weight: 800;
-}
-
-.categoryChip:hover {
-  border-color: color-mix(in srgb, var(--status-fg) 35%, transparent);
-}
-
-.categoryChipOn,
-.categoryChipOn:hover {
-  border-color: var(--status-fg);
-}
-
 .clients {
   max-height: 400px;
   margin: 10px -16px -16px;

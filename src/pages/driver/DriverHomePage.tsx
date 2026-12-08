@@ -2,23 +2,31 @@ import { useEffect, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { api } from "../../../convex/_generated/api";
 import { InstallBanner } from "../../components/InstallBanner";
-import { CheckIcon, PlusIcon, UploadIcon } from "../../components/Icons";
+import { ClientListInfo, WaitingItem, WaitingSection } from "../../components/FieldHome";
+import styles from "../../components/FieldHome.module.css";
+import { CheckIcon, PlusIcon } from "../../components/Icons";
 import { RouteCard, type RouteStop } from "../../components/RouteCard";
-import { CenteredSpinner, Spinner } from "../../components/Spinner";
+import { CenteredSpinner } from "../../components/Spinner";
 import { StatusBadge } from "../../components/StatusBadge";
 import { formatLongDate, formatShort, formatTime, isoDate, startOfDay } from "../../lib/dates";
 import { clearDraft, draftHasContent, loadDraft, type Draft } from "../../lib/draft";
 import type { Me } from "../../lib/me";
-import { invoiceLabel, type OutboxItem } from "../../lib/outbox";
+import { invoiceLabel } from "../../lib/outbox";
 import { useOutbox } from "../../lib/OutboxProvider";
 import { useCachedQuery } from "../../lib/useCachedQuery";
 import type { ClientListState } from "../../lib/useClientList";
 import { useNow } from "../../lib/useNow";
 import { useOnline } from "../../lib/useOnline";
 import type { Vehicle } from "../../lib/useVehicleList";
-import styles from "./DriverHomePage.module.css";
 
 type SavedToast = { saved: string; queued?: boolean };
+
+/** "12 clientes y 2 vehículos disponibles sin señal": what the driver has on the phone. */
+function onPhone(clients: number, vehicleCount: number | undefined): string {
+  const vehicles =
+    vehicleCount ? ` y ${vehicleCount} ${vehicleCount === 1 ? "vehículo" : "vehículos"}` : "";
+  return `${clients} ${clients === 1 ? "cliente" : "clientes"}${vehicles} ${clients === 1 && !vehicles ? "disponible" : "disponibles"} sin señal`;
+}
 
 export function DriverHomePage({
   me,
@@ -88,10 +96,11 @@ export function DriverHomePage({
         <h1>Hola, {me.name.split(" ")[0]}</h1>
         <p>{formatLongDate(Date.now())}</p>
         <ClientListInfo
-          {...clientList}
-          vehicleCount={vehicles?.length}
+          count={clientList.clients?.length}
+          syncedAt={clientList.syncedAt}
           online={online}
           today={today}
+          describe={(count) => onPhone(count, vehicles?.length)}
         />
       </div>
 
@@ -131,33 +140,27 @@ export function DriverHomePage({
         />
       ))}
 
-      {waiting.length > 0 && (
-        <>
-          <div className={styles.sectionHeader}>
-            <h2 className={styles.sectionTitle}>Por subir · {waiting.length}</h2>
-            {online && (hasFailed || !outbox.uploadingId) && (
-              <button type="button" className="btn btn-ghost" onClick={outbox.syncNow}>
-                <UploadIcon size={18} /> {hasFailed ? "Reintentar" : "Subir ahora"}
-              </button>
-            )}
-          </div>
-          <p className={styles.waitingHint}>
-            {online
-              ? "Guardadas en el teléfono. Se están subiendo; deja la app abierta."
-              : "Guardadas en el teléfono. Se subirán solas cuando haya señal y abras la app."}
-          </p>
-          <ul className={styles.list}>
-            {waiting.map((item) => (
-              <WaitingItem
-                key={item.id}
-                item={item}
-                uploading={outbox.uploadingId === item.id}
-                today={today}
-              />
-            ))}
-          </ul>
-        </>
-      )}
+      <WaitingSection
+        count={waiting.length}
+        online={online}
+        uploading={outbox.uploadingId !== null}
+        hasFailed={hasFailed}
+        onSync={outbox.syncNow}
+      >
+        {waiting.map((item) => (
+          <WaitingItem
+            key={item.id}
+            title={item.clientName}
+            detail={`${invoiceLabel(item)} · ${
+              isoDate(item.deliveredAt) === today
+                ? formatTime(item.deliveredAt)
+                : formatShort(item.deliveredAt)
+            }`}
+            uploading={outbox.uploadingId === item.id}
+            error={item.error}
+          />
+        ))}
+      </WaitingSection>
 
       <h2 className={styles.sectionTitle}>
         Entregas de hoy{deliveries ? ` · ${deliveries.length}` : ""}
@@ -216,68 +219,5 @@ export function DriverHomePage({
         </div>
       )}
     </div>
-  );
-}
-
-/** Lets the driver check, before leaving the signal area, that the client list is on the phone. */
-function ClientListInfo({
-  clients,
-  syncedAt,
-  vehicleCount,
-  online,
-  today,
-}: ClientListState & { vehicleCount: number | undefined; online: boolean; today: string }) {
-  if (clients === undefined) {
-    return online ? null : (
-      <p className={styles.clientsInfo}>
-        Abre la app con señal para descargar la lista de clientes.
-      </p>
-    );
-  }
-  const vehicles =
-    vehicleCount ? ` y ${vehicleCount} ${vehicleCount === 1 ? "vehículo" : "vehículos"}` : "";
-  const count = `${clients.length} ${clients.length === 1 ? "cliente" : "clientes"}${vehicles} ${clients.length === 1 && !vehicles ? "disponible" : "disponibles"} sin señal`;
-  const when =
-    syncedAt === undefined
-      ? ""
-      : ` · actualizada ${isoDate(syncedAt) === today ? `hoy ${formatTime(syncedAt)}` : formatShort(syncedAt)}`;
-  return (
-    <p className={styles.clientsInfo}>
-      {count}
-      {when}
-    </p>
-  );
-}
-
-function WaitingItem({
-  item,
-  uploading,
-  today,
-}: {
-  item: OutboxItem;
-  uploading: boolean;
-  today: string;
-}) {
-  const when =
-    isoDate(item.deliveredAt) === today ? formatTime(item.deliveredAt) : formatShort(item.deliveredAt);
-  return (
-    <li className={`card ${styles.item} ${item.error ? styles.itemFailed : ""}`}>
-      <strong>{item.clientName}</strong>
-      <div className={styles.itemMeta}>
-        <span>
-          {invoiceLabel(item)} · {when}
-        </span>
-        {uploading ? (
-          <span className={`${styles.syncBadge} ${styles.syncUploading}`}>
-            <Spinner size={12} /> Subiendo…
-          </span>
-        ) : item.error ? (
-          <span className={`${styles.syncBadge} ${styles.syncFailed}`}>No se pudo subir</span>
-        ) : (
-          <span className={styles.syncBadge}>Pendiente de subir</span>
-        )}
-      </div>
-      {item.error && <p className={styles.itemError}>{item.error}</p>}
-    </li>
   );
 }

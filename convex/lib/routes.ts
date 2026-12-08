@@ -6,7 +6,8 @@ const HOUR_MS = 60 * 60 * 1000;
  * What is done at each stop, which follows from who the route is for: a
  * salesperson visits, anyone else delivers.
  */
-export type RouteKind = "deliveries" | "visits";
+export const ROUTE_KINDS = ["deliveries", "visits"] as const;
+export type RouteKind = (typeof ROUTE_KINDS)[number];
 
 /** Routes from before salespeople had them carry no kind: they are delivery routes. */
 export const routeKind = (route: { kind?: RouteKind }): RouteKind => route.kind ?? "deliveries";

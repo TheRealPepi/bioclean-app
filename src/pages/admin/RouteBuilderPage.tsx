@@ -4,10 +4,11 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, Navigate, useLocation, useNavigate, useParams } from "react-router-dom";
 import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
-import { MAX_ROUTE_STOPS, type RouteKind } from "../../../convex/lib/routes";
+import { MAX_ROUTE_STOPS, ROUTE_KINDS, type RouteKind } from "../../../convex/lib/routes";
 import { normalizeKey } from "../../../convex/lib/text";
 import { AddressSearch, type FoundPlace } from "../../components/AddressSearch";
 import { ClientStatusBadge, ClientStatusDot } from "../../components/ClientStatusBadge";
+import { CountChips } from "../../components/CountChips";
 import { ChevronDownIcon, ChevronLeftIcon, CloseIcon, PinIcon } from "../../components/Icons";
 import { RouteMap, type MapClient } from "../../components/RouteMap";
 import { CenteredSpinner, Spinner } from "../../components/Spinner";
@@ -16,8 +17,8 @@ import {
   CLIENT_STATUS_META,
   CLIENT_STATUSES,
   clientStatus,
-  clientStatusStyle,
-  countClientStatuses,
+  clientStatusChips,
+  filterClients,
   type ClientStatus,
 } from "../../lib/clientStatus";
 import { formatDay } from "../../lib/dates";
@@ -26,7 +27,9 @@ import { googleMapsKey } from "../../lib/googleMaps";
 import { MAPS_STOPS_PER_LINK } from "../../lib/maps";
 import { optimizeStops, routeLengthMeters } from "../../lib/routeOrder";
 import {
+  onlyAssignee,
   ROUTE_KIND_COPY,
+  routeAssignment,
   routeTemplate,
   stopsLabel,
   type RouteTemplate,
@@ -76,7 +79,7 @@ function RouteBuilder({ template, routeId }: { template?: RouteTemplate; routeId
   const setBase = useMutation(api.settings.setBase);
   const setClientLocation = useMutation(api.clients.setLocation);
 
-  const [driverId, setDriverId] = useState<string>(template?.driverId ?? "");
+  const [assigneeId, setAssigneeId] = useState<string>(template?.driverId ?? "");
   // The type of route the office picked, when the company has both drivers and
   // salespeople. Until they pick, it is that of whoever the route is already for.
   const [pickedKind, setPickedKind] = useState<RouteKind | null>(null);
@@ -160,7 +163,7 @@ function RouteBuilder({ template, routeId }: { template?: RouteTemplate; routeId
     [drivers, salespeople],
   );
   useEffect(() => {
-    if (assignees?.length === 1) setDriverId((id) => id || assignees[0]._id);
+    if (assignees?.length === 1) setAssigneeId((id) => id || assignees[0]._id);
   }, [assignees]);
 
   const mapStops = useMemo<MapClient[]>(
@@ -193,11 +196,11 @@ function RouteBuilder({ template, routeId }: { template?: RouteTemplate; routeId
 
   const full = stops.length >= MAX_ROUTE_STOPS;
   const searchKey = normalizeKey(search);
-  const named = clients
-    .filter((c) => !searchKey || normalizeKey(c.name).includes(searchKey))
-    .map((c) => ({ ...c, status: clientStatus(c, now) }));
-  const counts = countClientStatuses(named.map((c) => c.status));
-  const visible = category ? named.filter((c) => c.status === category) : named;
+  const { counts, rows: visible } = filterClients(clients, {
+    now,
+    selected: category,
+    matches: (c) => !searchKey || normalizeKey(c.name).includes(searchKey),
+  });
   // Of the status chosen, whatever the search says.
   const withoutLocation = clients.filter(
     (c) => !located.has(c._id) && (!category || clientStatus(c, now) === category),
@@ -343,7 +346,7 @@ function RouteBuilder({ template, routeId }: { template?: RouteTemplate; routeId
     setSaving(true);
     try {
       const fields = {
-        driverId: driverId as Id<"users">,
+        driverId: assigneeId as Id<"users">,
         stops: stops.map((c) => ({
           clientId: c._id,
           ...(c.custom ? { location: c.location } : {}),
@@ -365,35 +368,19 @@ function RouteBuilder({ template, routeId }: { template?: RouteTemplate; routeId
     returnToBase,
   ) / 1000;
   const links = Math.ceil((stops.length + (returnToBase && base ? 1 : 0)) / MAPS_STOPS_PER_LINK);
-  // The type of route is only asked of a company with both drivers and
-  // salespeople: with one of them, it's theirs.
-  const bothKinds = drivers.length > 0 && salespeople.length > 0;
-  const kindOf = (id: string): RouteKind | null =>
-    salespeople.some((p) => p._id === id)
-      ? "visits"
-      : drivers.some((d) => d._id === id)
-        ? "deliveries"
-        : null;
-  const kind: RouteKind | null = bothKinds
-    ? (pickedKind ?? kindOf(driverId))
-    : salespeople.length > 0
-      ? "visits"
-      : drivers.length > 0
-        ? "deliveries"
-        : null;
-  // Who the route can be for. A salesperson's route is one of visits: the
-  // server decides it the same way, from their role.
-  const people: { _id: string; name: string }[] =
-    kind === "visits" ? salespeople : kind === "deliveries" ? drivers : [];
-  const driverChosen = people.some((p) => p._id === driverId);
+  const { bothKinds, kind, people, chosen: assigneeChosen } = routeAssignment({
+    drivers,
+    salespeople,
+    pickedKind,
+    assigneeId,
+  });
   const copy = ROUTE_KIND_COPY[kind ?? "deliveries"];
   const who = copy.role.toLowerCase();
 
   const chooseKind = (next: RouteKind) => {
-    const group = next === "visits" ? salespeople : drivers;
     setPickedKind(next);
-    // The person chosen was of the other type. An only one is chosen already.
-    setDriverId(group.length === 1 ? group[0]._id : "");
+    // The person chosen was of the other type.
+    setAssigneeId(onlyAssignee(next === "visits" ? salespeople : drivers));
   };
   // Without the Google key there's no map to search or click on.
   const hasMap = googleMapsKey !== null;
@@ -431,21 +418,24 @@ function RouteBuilder({ template, routeId }: { template?: RouteTemplate; routeId
                   <option value="" disabled>
                     Elige el tipo de ruta
                   </option>
-                  <option value="deliveries">Entregas (chofer)</option>
-                  <option value="visits">Visitas (vendedor)</option>
+                  {ROUTE_KINDS.map((k) => (
+                    <option key={k} value={k}>
+                      {ROUTE_KIND_COPY[k].label} ({ROUTE_KIND_COPY[k].role.toLowerCase()})
+                    </option>
+                  ))}
                 </select>
               </>
             )}
             {kind ? (
               <div className={bothKinds ? styles.nextField : undefined}>
-                <label className="label" htmlFor="route-driver">
+                <label className="label" htmlFor="route-assignee">
                   {copy.role}
                 </label>
                 <select
-                  id="route-driver"
+                  id="route-assignee"
                   className="input"
-                  value={driverChosen ? driverId : ""}
-                  onChange={(e) => setDriverId(e.target.value)}
+                  value={assigneeChosen ? assigneeId : ""}
+                  onChange={(e) => setAssigneeId(e.target.value)}
                 >
                   <option value="" disabled>
                     Elige un {who}
@@ -484,33 +474,15 @@ function RouteBuilder({ template, routeId }: { template?: RouteTemplate; routeId
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
-            <div
-              className={styles.categoryChips}
-              role="group"
-              aria-label="Filtrar por tipo de cliente"
-            >
-              <button
-                type="button"
-                className={`${styles.categoryChip} ${category === null ? styles.categoryChipOn : ""}`}
-                aria-pressed={category === null}
-                onClick={() => setCategory(null)}
-              >
-                Todos <strong>{counts.all}</strong>
-              </button>
-              {CLIENT_STATUSES.map((status) => (
-                <button
-                  key={status}
-                  type="button"
-                  className={`${styles.categoryChip} ${category === status ? styles.categoryChipOn : ""}`}
-                  style={clientStatusStyle(status)}
-                  title={CLIENT_STATUS_META[status].help}
-                  aria-pressed={category === status}
-                  onClick={() => setCategory(category === status ? null : status)}
-                >
-                  {CLIENT_STATUS_META[status].chip} <strong>{counts[status]}</strong>
-                </button>
-              ))}
-            </div>
+            <CountChips
+              compact
+              label="Filtrar por tipo de cliente"
+              allLabel="Todos"
+              total={counts.all}
+              options={clientStatusChips(counts)}
+              selected={category}
+              onSelect={setCategory}
+            />
             {withoutLocation > 0 && (
               <p className={styles.hint}>
                 {withoutLocation === 1
@@ -693,7 +665,7 @@ function RouteBuilder({ template, routeId }: { template?: RouteTemplate; routeId
             <button
               type="button"
               className={`btn btn-primary ${styles.create}`}
-              disabled={!driverChosen || stops.length === 0 || saving}
+              disabled={!assigneeChosen || stops.length === 0 || saving}
               onClick={() => void saveRoute()}
             >
               {saving ? (
@@ -706,7 +678,7 @@ function RouteBuilder({ template, routeId }: { template?: RouteTemplate; routeId
                 "Crear ruta"
               )}
             </button>
-            {!driverChosen && stops.length > 0 && assignees.length > 0 && (
+            {!assigneeChosen && stops.length > 0 && assignees.length > 0 && (
               <p className={styles.hint}>
                 Elige {kind ? `el ${who}` : "el tipo de ruta"} para {routeId ? "guardar" : "crear"}{" "}
                 la ruta.

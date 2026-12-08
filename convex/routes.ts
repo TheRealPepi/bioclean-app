@@ -9,6 +9,7 @@ import {
   memberByEmail,
   requireOffice,
   requireUser,
+  type Role,
 } from "./lib/access";
 import { isValidPoint, type Point } from "./lib/geo";
 import {
@@ -19,9 +20,13 @@ import {
   type RouteKind,
 } from "./lib/routes";
 
+/** What someone does at the stops of their routes: a salesperson visits, anyone else delivers. */
+const routeKindFor = (role: Role): RouteKind =>
+  capabilitiesFor(role).includes("visit") ? "visits" : "deliveries";
+
 /**
  * Whether a stop is done: there is a delivery to that client since the route
- * was created or, on a salesperson's route, a visit that wasn't cancelled. By
+ * was created or, on a salesperson's route, a visit that wasn't discarded. By
  * anyone: the stop is the client's, not the person's.
  */
 async function stopDone(ctx: QueryCtx, kind: RouteKind, clientId: Id<"clients">, since: number) {
@@ -93,7 +98,7 @@ export const listMine = query({
   args: {},
   handler: async (ctx) => {
     const { user, role, companyId } = await requireUser(ctx);
-    const mine: RouteKind = capabilitiesFor(role).includes("visit") ? "visits" : "deliveries";
+    const mine = routeKindFor(role);
     const routes = await ctx.db
       .query("routes")
       .withIndex("by_company_driver", (q) =>
@@ -144,7 +149,7 @@ async function routeFields(
   if (!driver || membership?.companyId !== companyId) {
     throw new ConvexError("Esa persona ya no tiene acceso a la app. Elige otra.");
   }
-  const kind: RouteKind = membership.role === "sales" ? "visits" : "deliveries";
+  const kind = routeKindFor(membership.role);
   if (clientIds.length === 0) throw new ConvexError("Elige al menos un cliente.");
   if (clientIds.length > MAX_ROUTE_STOPS) {
     throw new ConvexError(`Una ruta puede tener hasta ${MAX_ROUTE_STOPS} paradas.`);

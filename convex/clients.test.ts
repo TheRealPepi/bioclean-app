@@ -171,26 +171,24 @@ test("reminder settings are checked before they're saved", async () => {
 });
 
 test("renaming or merging a client carries its visits, and a prospect merged into a client is one", async () => {
-  const { t, asAdmin, asDriver, asSales, visitArgs, deliveryArgs } = await setupVisits();
+  const { t, asAdmin, asDriver, asSales, row, visitArgs, deliveryArgs } = await setupVisits();
   const visitOf = async (clientName: string) => {
     const id = await asSales.mutation(api.visits.report, await visitArgs({ clientName }));
     const visit = (await t.run(async (ctx) => await ctx.db.get(id)))!;
     // A visit with its report always has its client.
     return { ...visit, clientId: visit.clientId! };
   };
-  const row = <Table extends "clients" | "visits">(id: Id<Table>) =>
-    t.run(async (ctx) => await ctx.db.get(id));
 
   const first = await visitOf("Hotel Nuevo");
   await asAdmin.mutation(api.clients.rename, { clientId: first.clientId, name: "Hotel Nuevo Centro" });
-  expect((await row(first._id))!.clientName).toBe("HOTEL NUEVO CENTRO");
+  expect((await row(first._id)).clientName).toBe("HOTEL NUEVO CENTRO");
 
   // Two prospects that are the same place stay a prospect.
   const second = await visitOf("Hotel Nvo Centro");
   await asAdmin.mutation(api.clients.merge, { fromId: second.clientId, intoId: first.clientId });
   expect(await row(second._id)).toMatchObject({ clientId: first.clientId, clientName: "HOTEL NUEVO CENTRO" });
-  expect(await row(second.clientId)).toBeNull();
-  expect((await row(first.clientId))!.prospect).toBe(true);
+  expect(await t.run(async (ctx) => await ctx.db.get(second.clientId))).toBeNull();
+  expect((await row(first.clientId)).prospect).toBe(true);
 
   // Merged with a client the drivers already deliver to (either way round), it's a client.
   const deliveryId = await asDriver.mutation(
@@ -200,12 +198,12 @@ test("renaming or merging a client carries its visits, and a prospect merged int
   const clientId = (await t.run(async (ctx) => await ctx.db.get(deliveryId)))!.clientId;
   await asAdmin.mutation(api.clients.merge, { fromId: clientId, intoId: first.clientId });
   expect(await row(first.clientId)).toMatchObject({ name: "HOTEL NUEVO CENTRO", deliveryCount: 1 });
-  expect((await row(first.clientId))!.prospect).toBeUndefined();
+  expect((await row(first.clientId)).prospect).toBeUndefined();
   expect((await asDriver.query(api.clients.list, {})).map((c) => c.name)).toEqual(["HOTEL NUEVO CENTRO"]);
 
   const third = await visitOf("Tienda Sol");
   await asAdmin.mutation(api.clients.merge, { fromId: third.clientId, intoId: first.clientId });
-  expect((await row(first.clientId))!.prospect).toBeUndefined();
+  expect((await row(first.clientId)).prospect).toBeUndefined();
   expect(await row(third._id)).toMatchObject({ clientId: first.clientId, clientName: "HOTEL NUEVO CENTRO" });
 });
 
@@ -395,10 +393,9 @@ test("the office keeps a client's contact, phone, address and notes, and a merge
 });
 
 test("the office can say a prospect is already a client, and back only until it is delivered to", async () => {
-  const { t, asAdmin, asDriver, asSales, visitArgs, deliveryArgs } = await setupVisits();
+  const { t, asAdmin, asDriver, asSales, driverSees, visitArgs, deliveryArgs } = await setupVisits();
   const visitId = await asSales.mutation(api.visits.report, await visitArgs({ clientName: "Hotel Nuevo" }));
   const clientId = (await t.run(async (ctx) => await ctx.db.get(visitId)))!.clientId!;
-  const driverSees = async () => (await asDriver.query(api.clients.list, {})).map((c) => c.name);
   const isProspect = async () => (await asAdmin.query(api.clients.get, { id: clientId }))!.client.prospect;
 
   expect(await isProspect()).toBe(true);
@@ -421,4 +418,54 @@ test("the office can say a prospect is already a client, and back only until it 
   await expect(
     asAdmin.mutation(api.clients.setProspect, { clientId, prospect: true }),
   ).rejects.toThrow("no puede volver a ser prospecto");
+});
+
+test("a salesperson picks from the clients, but the office's pages of them are not theirs", async () => {
+  const { asAdmin, asSales, row, client, visitArgs } = await setupVisits();
+  const visitId = await asSales.mutation(api.visits.report, await visitArgs({ clientName: "Hotel Nuevo" }));
+  const clientId = (await row(visitId)).clientId!;
+  const otherId = await client("RESTAURANTE", HERE);
+  const before = await row(clientId);
+
+  const refused = "Solo el administrador";
+  await expect(asSales.query(api.clients.listAdmin, {})).rejects.toThrow(refused);
+  await expect(asSales.query(api.clients.lastVisits, {})).rejects.toThrow(refused);
+  await expect(asSales.query(api.clients.get, { id: clientId })).rejects.toThrow(refused);
+  const changes = [
+    asSales.mutation(api.clients.rename, { clientId, name: "Hotel Suyo" }),
+    asSales.mutation(api.clients.updateDetails, {
+      clientId,
+      contactName: "Ana López",
+      phone: "",
+      address: "",
+      notes: "",
+    }),
+    asSales.mutation(api.clients.updateBilling, {
+      clientId,
+      email: "",
+      whatsapp: "",
+      creditDays: null,
+      notifyBy: null,
+    }),
+    asSales.mutation(api.clients.setProspect, { clientId, prospect: false }),
+    asSales.mutation(api.clients.merge, { fromId: clientId, intoId: otherId }),
+    asSales.mutation(api.clients.setLocation, { clientId, location: FAR }),
+    asSales.mutation(api.clients.clearLocation, { clientId: otherId }),
+  ];
+  for (const change of changes) await expect(change).rejects.toThrow(refused);
+  // Nor the list a driver picks from, which leaves the prospects out.
+  await expect(asSales.query(api.clients.list, {})).rejects.toThrow("no registra entregas");
+
+  // Nothing changed.
+  expect(await row(clientId)).toEqual(before);
+  expect((await row(otherId)).location).toEqual(HERE);
+
+  // What they do get: who they can visit, clients and prospects alike, with
+  // what the type of a visit follows from and nothing about payments.
+  expect(await asSales.query(api.clients.listForVisits, {})).toEqual([
+    { _id: clientId, name: "HOTEL NUEVO", prospect: true, lastDeliveryAt: null },
+    { _id: otherId, name: "RESTAURANTE", prospect: false, lastDeliveryAt: null },
+  ]);
+  // And it is theirs alone.
+  await expect(asAdmin.query(api.clients.listForVisits, {})).rejects.toThrow("no tiene acceso a las visitas");
 });

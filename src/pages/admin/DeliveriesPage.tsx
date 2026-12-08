@@ -1,8 +1,9 @@
 import { useQuery } from "convex/react";
-import { useMemo, useRef } from "react";
-import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { useMemo } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 import { api } from "../../../convex/_generated/api";
 import { normalizeKey } from "../../../convex/lib/text";
+import { CountChips } from "../../components/CountChips";
 import { DownloadIcon } from "../../components/Icons";
 import { PaymentBadge } from "../../components/PaymentBadge";
 import { RepeatBadge } from "../../components/RepeatBadge";
@@ -13,6 +14,8 @@ import { downloadCsv } from "../../lib/csv";
 import { googleMapsUrl } from "../../lib/maps";
 import { isPayment, LOCATION_SOURCE_SHORT, PAYMENT_META, PAYMENTS } from "../../lib/payment";
 import { REPEAT_META } from "../../lib/repeat";
+import { useKeepPrevious } from "../../lib/useKeepPrevious";
+import { useParamUpdater } from "../../lib/useParamUpdater";
 import {
   isStatus,
   STATUS_META,
@@ -27,7 +30,7 @@ const compact = (text: string) => normalizeKey(text).replace(/ /g, "");
 export function DeliveriesPage() {
   const navigate = useNavigate();
   const location = useLocation();
-  const [params, setParams] = useSearchParams();
+  const [params, update] = useParamUpdater();
 
   const today = isoDate();
   const from = params.get("desde") || today;
@@ -40,29 +43,17 @@ export function DeliveriesPage() {
   const paymentParam = params.get("pago");
   const payment = isPayment(paymentParam) ? paymentParam : null;
 
-  const update = (key: string, value: string | null) =>
-    setParams(
-      (prev) => {
-        const next = new URLSearchParams(prev);
-        if (value) next.set(key, value);
-        else next.delete(key);
-        return next;
-      },
-      { replace: true },
-    );
-
   const [lo, hi] = from <= to ? [from, to] : [to, from];
-  const result = useQuery(api.deliveries.list, {
-    from: startOfDay(lo),
-    to: startOfDay(hi) + DAY_MS,
-    // Asked of the server: a client's deliveries of a whole year are few, the
-    // company's may be more than the list brings.
-    ...(clientId ? { clientId } : {}),
-  });
-  // Keep showing the previous results while a new date range loads.
-  const lastResult = useRef(result);
-  if (result !== undefined) lastResult.current = result;
-  const deliveries = result ?? lastResult.current;
+  // The previous results stay on screen while a new date range loads.
+  const deliveries = useKeepPrevious(
+    useQuery(api.deliveries.list, {
+      from: startOfDay(lo),
+      to: startOfDay(hi) + DAY_MS,
+      // Asked of the server: a client's deliveries of a whole year are few, the
+      // company's may be more than the list brings.
+      ...(clientId ? { clientId } : {}),
+    }),
+  );
 
   const driverData = useQuery(api.users.listDrivers);
 
@@ -164,7 +155,7 @@ export function DeliveriesPage() {
             onChange={(e) => update("hasta", e.target.value)}
           />
         </label>
-        <label className={styles.driverFilter}>
+        <label>
           <span className="label">Chofer</span>
           <select
             className="input"
@@ -224,30 +215,19 @@ export function DeliveriesPage() {
         </label>
       </section>
 
-      <div className={styles.chips} role="group" aria-label="Filtrar por estatus">
-        <button
-          type="button"
-          className={`${styles.chip} ${styles.chipAll} ${status === null ? styles.chipActive : ""}`}
-          onClick={() => update("estatus", null)}
-          aria-pressed={status === null}
-        >
-          <strong>{counts.all}</strong>
-          <span>Todas</span>
-        </button>
-        {STATUSES.map((s) => (
-          <button
-            key={s}
-            type="button"
-            className={`${styles.chip} ${status === s ? styles.chipActive : ""}`}
-            style={statusStyle(s)}
-            onClick={() => update("estatus", status === s ? null : s)}
-            aria-pressed={status === s}
-          >
-            <strong>{counts[s]}</strong>
-            <span>{STATUS_META[s].label}</span>
-          </button>
-        ))}
-      </div>
+      <CountChips
+        label="Filtrar por estatus"
+        allLabel="Todas"
+        total={counts.all}
+        options={STATUSES.map((s) => ({
+          key: s,
+          label: STATUS_META[s].label,
+          count: counts[s],
+          style: statusStyle(s),
+        }))}
+        selected={status}
+        onSelect={(s) => update("estatus", s)}
+      />
 
       <div className={styles.toolbar}>
         <span className={styles.count}>
@@ -270,7 +250,7 @@ export function DeliveriesPage() {
         ) : rows.length === 0 ? (
           <div className={styles.empty}>No hay entregas con estos filtros.</div>
         ) : (
-          <table className={styles.table}>
+          <table className={`${styles.table} ${styles.deliveries}`}>
             <thead>
               <tr>
                 <th>Fecha</th>

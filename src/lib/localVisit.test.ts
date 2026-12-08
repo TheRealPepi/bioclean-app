@@ -2,8 +2,10 @@ import { expect, test } from "vitest";
 import type { Id } from "../../convex/_generated/dataModel";
 import { STALE_AFTER_MS } from "../../convex/lib/visits";
 import {
+  arrival,
   canArrive,
   discard,
+  emptyReport,
   factsKey,
   factsPending,
   hasDeparted,
@@ -15,6 +17,7 @@ import {
   needsSync,
   newLocalVisit,
   patchReport,
+  reportOf,
   reportPending,
   saveReport,
   syncWork,
@@ -309,4 +312,48 @@ test("the report goes up with the clock, the photos' ids and only its result's a
   });
   expect(withoutUploads(noCard.uploads)).toEqual({ storefront: { photo: noCard.uploads.storefront.photo } });
   expect(withoutUploads(undefined)).toBeUndefined();
+});
+
+test("arriving somewhere else says they left the place before, and waits for a report still owed", () => {
+  const ELSEWHERE: CheckIn = { ...CHECK_IN, clientName: "OTRO HOTEL" };
+  const next = (visits: LocalVisit[]) => arrival(visits, "user1", LEFT, ELSEWHERE, "visit-2");
+  const second = newLocalVisit("user1", LEFT, ELSEWHERE, "visit-2");
+
+  // Nothing on the phone: the visit starts.
+  expect(arrival([], "user1", ARRIVED, CHECK_IN, "visit-1")).toEqual([arrived()]);
+
+  // A visit without its report comes first, whether or not they left it: nothing is done.
+  expect(next([arrived()])).toBeNull();
+  expect(next([leave(arrived(), LEFT)])).toBeNull();
+
+  // Reported while still there, and never tapped "Terminar visita": both are
+  // saved together, the first one as left nobody knows when.
+  const both = next([reported(arrived())])!;
+  expect(both).toEqual([markMissed(reported(arrived()), LEFT), second]);
+  expect(both[0].departureMissed).toBe(true);
+  expect(both[0].leftAt).toBeUndefined();
+
+  // A visit that is over, or discarded, is left as it is.
+  expect(next([leave(reported(arrived()), LEFT)])).toEqual([second]);
+  expect(next([discard(arrived(), ARRIVED + MIN)])).toEqual([second]);
+});
+
+test("the report of a visit is all of it that isn't the visit's own", () => {
+  const draft: ReportDraft = { ...REPORT, result: "no_interesado", rejectionReason: "precio" };
+  // As the wizard has it: left, the report filled in and not saved yet.
+  const filled = leave(patchReport(arrived(), draft, ARRIVED + MIN), LEFT);
+  expect(reportOf(filled)).toEqual(draft);
+
+  // Nothing of the clock, the client or the upload gets into it.
+  const client = "client1" as Id<"clients">;
+  const everything: LocalVisit = {
+    ...withLeftLocation(leave(reported(arrived({ clientId: client })), LEFT), THERE),
+    sentFacts: "x",
+    reportSent: true,
+    error: "x",
+  };
+  expect(Object.keys(reportOf(everything)).sort()).toEqual(Object.keys(REPORT).sort());
+  expect(Object.keys(reportOf(markMissed(discard(arrived(), LEFT), LEFT))).sort()).toEqual(
+    Object.keys(emptyReport()).sort(),
+  );
 });

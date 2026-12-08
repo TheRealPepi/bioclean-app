@@ -1,11 +1,9 @@
 // @vitest-environment edge-runtime
 import { expect, test } from "vitest";
 import { api } from "./_generated/api";
-import type { Id } from "./_generated/dataModel";
-import { isoDate, shiftDays } from "./lib/dates";
-import { HERE, SALES_EMAIL, setup, setupVisits } from "./test.setup";
+import { DAY_MS, isoDate, shiftDays } from "./lib/dates";
+import { ANY_TIME, HERE, setupVisits } from "./test.setup";
 
-const ANY_TIME = { from: 0, to: Number.MAX_SAFE_INTEGER };
 const NO_ACCESS = "no tiene acceso a las visitas";
 
 test("salespeople register visits, each sees their own and the office sees them all", async () => {
@@ -120,21 +118,19 @@ test("a visit keeps who they saw, where and for how long", async () => {
 });
 
 test("a new name is a prospect until it is delivered to or it orders", async () => {
-  const { t, companyId, asSales, asDriver, asAdmin, visitArgs, deliveryArgs } = await setupVisits();
-  const client = async (name: string) =>
-    (await t.run(async (ctx) => await ctx.db.query("clients").collect())).find((c) => c.name === name)!;
-  const driverSees = async () => (await asDriver.query(api.clients.list, {})).map((c) => c.name);
+  const { companyId, asSales, asDriver, asAdmin, clientNamed, driverSees, visitArgs, deliveryArgs } =
+    await setupVisits();
 
   // An existing client stays a client, and its delivery counters aren't touched.
   await asDriver.mutation(api.deliveries.create, await deliveryArgs({ clientName: "Restaurante" }));
-  const before = await client("RESTAURANTE");
+  const before = await clientNamed("RESTAURANTE");
   await asSales.mutation(api.visits.report, await visitArgs({ clientId: before._id, clientName: "Restaurante" }));
   await asSales.mutation(api.visits.report, await visitArgs({ clientName: "restaurante" }));
-  expect(await client("RESTAURANTE")).toEqual(before);
+  expect(await clientNamed("RESTAURANTE")).toEqual(before);
 
   await asSales.mutation(api.visits.report, await visitArgs({ clientName: "Hotel Nuevo" }));
   await asSales.mutation(api.visits.report, await visitArgs({ clientName: "Tienda Sol" }));
-  const hotel = await client("HOTEL NUEVO");
+  const hotel = await clientNamed("HOTEL NUEVO");
   expect(hotel).toMatchObject({ companyId, prospect: true, deliveryCount: 0 });
   expect(hotel.location).toBeUndefined();
   expect(hotel.lastDeliveryAt).toBeUndefined();
@@ -157,13 +153,13 @@ test("a new name is a prospect until it is delivered to or it orders", async () 
     api.visits.report,
     await visitArgs({ clientId: hotel._id, clientName: "Hotel Nuevo", result: "pedido", orderAmount: 1800 }),
   );
-  expect((await client("HOTEL NUEVO")).prospect).toBeUndefined();
+  expect((await clientNamed("HOTEL NUEVO")).prospect).toBeUndefined();
   expect(await driverSees()).toEqual(["HOTEL NUEVO", "RESTAURANTE"]);
 
   // A delivery to a prospect (the driver typed its name) makes it a client too.
   await asDriver.mutation(api.deliveries.create, await deliveryArgs({ clientName: "tienda sol", invoice: "F-2" }));
-  expect(await client("TIENDA SOL")).toMatchObject({ deliveryCount: 1, location: HERE });
-  expect((await client("TIENDA SOL")).prospect).toBeUndefined();
+  expect(await clientNamed("TIENDA SOL")).toMatchObject({ deliveryCount: 1, location: HERE });
+  expect((await clientNamed("TIENDA SOL")).prospect).toBeUndefined();
   expect(await driverSees()).toEqual(["HOTEL NUEVO", "RESTAURANTE", "TIENDA SOL"]);
 });
 
@@ -309,8 +305,7 @@ test("arriving starts a visit the office sees at once, and leaving ends it", asy
 });
 
 test("who they're visiting is said on arriving, and only the report makes a prospect of it", async () => {
-  const { t, asSales, asDriver, asOffice, arrivalArgs, visitArgs, deliveryArgs } = await setupVisits();
-  const row = async (id: Id<"visits">) => (await t.run(async (ctx) => await ctx.db.get(id)))!;
+  const { t, asSales, asDriver, asOffice, row, arrivalArgs, visitArgs, deliveryArgs } = await setupVisits();
   const clients = () => t.run(async (ctx) => await ctx.db.query("clients").collect());
 
   // A name typed on the phone is kept as the visit's client, without making one of it.
@@ -356,9 +351,70 @@ test("who they're visiting is said on arriving, and only the report makes a pros
   expect(await row(silentId)).toMatchObject({ clientId: hotel._id, clientName: "HOTEL NUEVO" });
 });
 
+test("a visit that comes without its type gets the one its client had on arriving", async () => {
+  const { asSales, asDriver, row, clientNamed, arrivalArgs, visitArgs, deliveryArgs } = await setupVisits();
+  const longAgo = Date.now() - 91 * DAY_MS;
+
+  await asDriver.mutation(api.deliveries.create, await deliveryArgs({ clientName: "Restaurante" }));
+  await asDriver.mutation(
+    api.deliveries.create,
+    await deliveryArgs({ clientName: "Bar Viejo", invoice: "F-2", deliveredAt: longAgo }),
+  );
+  await asSales.mutation(api.visits.report, await visitArgs({ clientName: "Hotel Nuevo" }));
+  const restaurant = await clientNamed("RESTAURANTE");
+
+  // "Registrar visita" on a route stop, before the list of clients was on the
+  // phone: it knows who, not what they are. It isn't taken for a prospect.
+  const fromStop = async (name: string) => {
+    const { _id, name: clientName } = await clientNamed(name);
+    const id = await asSales.mutation(
+      api.visits.record,
+      arrivalArgs({ clientId: _id, clientName, type: undefined }),
+    );
+    return (await row(id)).type;
+  };
+  expect(await fromStop("RESTAURANTE")).toBe("cliente_actual");
+  expect(await fromStop("BAR VIEJO")).toBe("cliente_inactivo");
+  expect(await fromStop("HOTEL NUEVO")).toBe("prospecto");
+
+  // What the phone says is kept as it is: it knew the client when they arrived.
+  const said = await asSales.mutation(
+    api.visits.record,
+    arrivalArgs({ clientId: restaurant._id, clientName: "Restaurante", type: "cliente_inactivo" }),
+  );
+  expect((await row(said)).type).toBe("cliente_inactivo");
+
+  // The report keeps the type of the arrival, even if it changes what the
+  // client is: the prospect that orders was one when they got there.
+  const hotel = await clientNamed("HOTEL NUEVO");
+  const arrival = arrivalArgs({ clientId: hotel._id, clientName: "Hotel Nuevo", type: undefined });
+  const visited = await asSales.mutation(api.visits.record, arrival);
+  await asSales.mutation(
+    api.visits.report,
+    await visitArgs({ ...arrival, result: "pedido", orderAmount: 500 }),
+  );
+  expect(await row(visited)).toMatchObject({ type: "prospecto", result: "pedido" });
+  expect((await clientNamed("HOTEL NUEVO")).prospect).toBeUndefined();
+
+  // A visit that only says who in its report: the type is worked out then.
+  const late = await asSales.mutation(
+    api.visits.report,
+    await visitArgs({ clientId: restaurant._id, clientName: "Restaurante", type: undefined }),
+  );
+  expect((await row(late)).type).toBe("cliente_actual");
+
+  // A new name that orders right away: a prospect's visit, and a client the driver finds.
+  const ordered = await asSales.mutation(
+    api.visits.report,
+    await visitArgs({ clientName: "Tienda Sol", type: undefined, result: "pedido", orderAmount: 900 }),
+  );
+  expect((await row(ordered)).type).toBe("prospecto");
+  expect((await clientNamed("TIENDA SOL")).prospect).toBeUndefined();
+  expect((await asDriver.query(api.clients.list, {})).map((c) => c.name)).toContain("TIENDA SOL");
+});
+
 test("the report is saved apart from the clock, in either order, and only once", async () => {
-  const { t, asSales, visitArgs } = await setupVisits();
-  const row = async (id: Id<"visits">) => (await t.run(async (ctx) => await ctx.db.get(id)))!;
+  const { asSales, row, visitArgs } = await setupVisits();
 
   // Still there: the report is filled in before leaving.
   const early = await visitArgs({ leftAt: undefined });
@@ -390,10 +446,9 @@ test("the report is saved apart from the clock, in either order, and only once",
 });
 
 test("arriving somewhere else ends the visit they never left, without a time", async () => {
-  const { t, asSales, asOtherSales, arrivalArgs } = await setupVisits();
+  const { asSales, asOtherSales, row, arrivalArgs } = await setupVisits();
   const now = Date.now();
   const HOUR = 60 * 60_000;
-  const row = async (id: Id<"visits">) => (await t.run(async (ctx) => await ctx.db.get(id)))!;
   const arrive = (who: typeof asSales, hoursAgo: number, more: Partial<ReturnType<typeof arrivalArgs>> = {}) => {
     const args = arrivalArgs({ arrivedAt: now - hoursAgo * HOUR, ...more });
     return who.mutation(api.visits.record, args).then((id) => ({ id, args }));
@@ -484,43 +539,6 @@ test("a visit never ends in the future nor before it started", async () => {
   expect((await saved({ arrivedAt: now - 50 * HOUR, leftAt: now - 49 * HOUR, followUpOn: visitDay })).followUpOn).toBe(
     visitDay,
   );
-});
-
-test("an admin makes someone a salesperson, who then gets their own app", async () => {
-  const { t, asAdmin, asDriver, deliveryArgs } = await setup();
-  const members = async () => await asAdmin.query(api.members.list, {});
-  const memberId = async (email: string) => (await members()).find((m) => m.email === email)!._id;
-  const driver = await memberId("chofer@example.com");
-
-  await asAdmin.mutation(api.members.add, { email: SALES_EMAIL, role: "sales" });
-  // Listed after the drivers, and pending until they sign in.
-  expect((await members()).map((m) => m.role)).toEqual(["owner", "admin", "office", "driver", "driver", "sales"]);
-
-  const salesId = await t.run(async (ctx) => await ctx.db.insert("users", { name: "Vendedora", email: SALES_EMAIL }));
-  const asSales = t.withIdentity({ subject: `${salesId}|test` });
-  expect(await asSales.query(api.users.me)).toMatchObject({
-    // App versions from before companies have no screen for them.
-    role: null,
-    memberRole: "sales",
-    can: ["visit"],
-  });
-
-  // A driver who becomes a salesperson is no longer offered with the drivers
-  // for routes, even having delivered, and can't register deliveries any more.
-  await asDriver.mutation(api.deliveries.create, await deliveryArgs());
-  await asAdmin.mutation(api.members.setRole, { memberId: driver, role: "sales" });
-  expect((await asAdmin.query(api.users.listDrivers, {})).drivers.map((d) => d.name)).toEqual(["Chofer Dos"]);
-  await expect(asDriver.mutation(api.deliveries.create, await deliveryArgs({ invoice: "F-2" }))).rejects.toThrow(
-    "no registra entregas",
-  );
-  expect(await asDriver.query(api.visits.listMine, {})).toEqual([]);
-
-  // And back.
-  await asAdmin.mutation(api.members.setRole, { memberId: driver, role: "driver" });
-  expect((await asAdmin.query(api.users.listDrivers, {})).drivers.map((d) => d.name)).toEqual([
-    "Chofer Dos",
-    "Chofer Uno",
-  ]);
 });
 
 test("the office can list one client's visits alone, and only it learns which client a visit is of", async () => {

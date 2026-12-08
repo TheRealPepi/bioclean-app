@@ -1,14 +1,5 @@
-import { useConvexAuth, useMutation } from "convex/react";
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { useMutation } from "convex/react";
+import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 import type { Draft } from "./draft";
@@ -26,8 +17,8 @@ import {
   type OutboxItem,
   type StoredPhoto,
 } from "./outbox";
-import { RETRY_INTERVAL_MS, UploadNetworkError, uploadStoredPhoto, withSyncLock } from "./sync";
-import { useOnline } from "./useOnline";
+import { drainQueue, uploadStoredPhoto } from "./sync";
+import { useUploadQueue } from "./useUploadQueue";
 
 type Outbox = {
   /** Deliveries saved on this phone and not uploaded yet, oldest first. */
@@ -48,19 +39,11 @@ export function useOutbox(): Outbox | null {
 }
 
 export function OutboxProvider({ me, children }: { me: Me; children: ReactNode }) {
-  const online = useOnline();
-  const { isAuthenticated } = useConvexAuth();
   const generateUploadUrl = useMutation(api.deliveries.generateUploadUrl);
   const createDelivery = useMutation(api.deliveries.create);
 
   const [items, setItems] = useState<OutboxItem[]>([]);
   const [uploadingId, setUploadingId] = useState<string | null>(null);
-
-  const canSync = online && isAuthenticated;
-  const canSyncRef = useRef(canSync);
-  useEffect(() => {
-    canSyncRef.current = canSync;
-  }, [canSync]);
 
   const refresh = useCallback(async () => {
     try {
@@ -69,14 +52,6 @@ export function OutboxProvider({ me, children }: { me: Me; children: ReactNode }
       // Storage unavailable: nothing can be waiting in it either.
     }
   }, [me._id]);
-
-  useEffect(() => {
-    void refresh();
-    // Ask the browser not to clear this site's storage when the phone is low
-    // on space (granted to installed apps on Android; iPhone keeps the data of
-    // home-screen apps anyway).
-    void navigator.storage?.persist?.().catch(() => {});
-  }, [refresh]);
 
   const uploadPhoto = useCallback(
     (photo: StoredPhoto): Promise<Id<"_storage">> => uploadStoredPhoto(photo, generateUploadUrl),
@@ -137,83 +112,44 @@ export function OutboxProvider({ me, children }: { me: Me; children: ReactNode }
     [uploadPhoto, createDelivery],
   );
 
-  const running = useRef(false);
-  const runAgain = useRef(false);
-
-  const sync = useCallback(async () => {
-    if (running.current) {
-      runAgain.current = true;
-      return;
-    }
-    running.current = true;
-    try {
-      await withSyncLock(async () => {
+  const drain = useCallback(
+    (canSync: () => boolean) =>
+      drainQueue({
         // Read inside the lock: another tab may have just uploaded some.
-        for (const item of await listOutbox(me._id)) {
-          if (!canSyncRef.current) break;
-          if (item.error) continue;
-          setUploadingId(item.id);
-          try {
-            await uploadItem(item);
-            await removeFromOutbox(item.id);
-          } catch (e) {
-            if (e instanceof UploadNetworkError) break; // No signal: try again later.
-            // Rejected by the server: keep it on the phone for the driver to
-            // retry, uploading the photos again in case they were the problem.
-            await updateOutboxItem(item.id, {
-              error: e instanceof PhotoReadError ? e.message : errorMessage(e),
-              photoIds: {},
-              invoices: itemInvoices(item).map(({ photoId: _, ...i }) => i),
-              goods: itemGoods(item).map(({ photo }) => ({ photo })),
-            });
-          } finally {
-            setUploadingId(null);
-            await refresh();
-          }
-        }
-      });
-    } catch {
-      // Storage error; the next trigger tries again.
-    } finally {
-      running.current = false;
-    }
-    if (runAgain.current) {
-      runAgain.current = false;
-      void sync();
-    }
-  }, [me._id, uploadItem, refresh]);
+        list: () => listOutbox(me._id),
+        canSync,
+        upload: uploadItem,
+        remove: removeFromOutbox,
+        // Rejected by the server: keep it on the phone for the driver to
+        // retry, uploading the photos again in case they were the problem.
+        markFailed: (item, e) =>
+          updateOutboxItem(item.id, {
+            error: e instanceof PhotoReadError ? e.message : errorMessage(e),
+            photoIds: {},
+            invoices: itemInvoices(item).map(({ photoId: _, ...i }) => i),
+            goods: itemGoods(item).map(({ photo }) => ({ photo })),
+          }),
+        onItem: (item) => setUploadingId(item.id),
+        afterItem: async () => {
+          setUploadingId(null);
+          await refresh();
+        },
+      }),
+    [me._id, uploadItem, refresh],
+  );
 
-  // On open and whenever the connection comes back.
-  useEffect(() => {
-    if (canSync) void sync();
-  }, [canSync, sync]);
-
-  // Retry periodically while something is waiting (e.g. an upload timed out).
-  const hasPending = items.some((i) => !i.error);
-  useEffect(() => {
-    if (!canSync || !hasPending) return;
-    const timer = setInterval(() => void sync(), RETRY_INTERVAL_MS);
-    return () => clearInterval(timer);
-  }, [canSync, hasPending, sync]);
-
-  // When the driver comes back to the app (phones pause background tabs).
-  useEffect(() => {
-    const onVisible = () => {
-      if (document.visibilityState !== "visible") return;
-      void refresh();
-      if (canSyncRef.current) void sync();
-    };
-    document.addEventListener("visibilitychange", onVisible);
-    return () => document.removeEventListener("visibilitychange", onVisible);
-  }, [refresh, sync]);
+  const { saved, retry } = useUploadQueue({
+    drain,
+    refresh,
+    hasPending: items.some((i) => !i.error),
+  });
 
   const enqueue = useCallback(
     async (draft: Draft) => {
       await addToOutbox(await outboxItemFromDraft(draft, me._id));
-      await refresh();
-      if (canSyncRef.current) void sync();
+      await saved();
     },
-    [me._id, refresh, sync],
+    [me._id, saved],
   );
 
   const syncNow = useCallback(() => {
@@ -225,10 +161,9 @@ export function OutboxProvider({ me, children }: { me: Me; children: ReactNode }
       } catch {
         // ignore
       }
-      await refresh();
-      void sync();
+      await retry();
     })();
-  }, [me._id, refresh, sync]);
+  }, [me._id, retry]);
 
   const value = useMemo(
     () => ({ items, uploadingId, enqueue, syncNow }),

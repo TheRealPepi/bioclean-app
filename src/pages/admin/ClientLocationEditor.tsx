@@ -4,7 +4,7 @@ import { api } from "../../../convex/_generated/api";
 import { AddressSearch } from "../../components/AddressSearch";
 import { RouteMap, type MapClient } from "../../components/RouteMap";
 import { CenteredSpinner } from "../../components/Spinner";
-import { errorMessage } from "../../lib/errors";
+import { useSave } from "../../lib/useSave";
 import type { AdminClient } from "./ClientDialogs";
 import styles from "./ClientPage.module.css";
 
@@ -30,23 +30,17 @@ export function ClientLocationEditor({
   const saved = client.location ? { lat: client.location.lat, lng: client.location.lng } : null;
   const [draft, setDraft] = useState<Point | null>(saved);
   const [focus, setFocus] = useState<Point | null>(saved);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { saving, error, run } = useSave();
 
   // The map reads the company's area only when it is created.
   if (settings === undefined) return <CenteredSpinner />;
 
   async function save() {
     if (!draft) return;
-    setSaving(true);
-    setError(null);
-    try {
+    await run(async () => {
       await setLocation({ clientId: client._id, location: draft });
       onDone();
-    } catch (e) {
-      setError(errorMessage(e));
-      setSaving(false);
-    }
+    });
   }
 
   return (

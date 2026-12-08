@@ -8,9 +8,8 @@ import {
   needsFollowUp,
   resultProblem,
 } from "../../convex/lib/visits";
-import { clientStatus, type ClientStatus } from "./clientStatus";
 import type { LatLng } from "./draft";
-import { parseAmount, type VisitType } from "./visit";
+import { parseAmount, visitTypeFor, type VisitType } from "./visit";
 import type { CheckIn, ReportDraft } from "./localVisit";
 
 // ───── Check-in ─────
@@ -58,11 +57,13 @@ export function checkInStepProblem(key: CheckInStepKey, d: CheckInDraft, now: nu
 
 /** A check-in with nothing missing (`checkInStepProblem("confirm", …)`), as the visit keeps it. */
 export function confirmedCheckIn(d: CheckInDraft): CheckIn {
+  // A client set without its type (from a route stop, before the list is on
+  // the phone) goes without one: the server knows the client and fills it in.
+  const type = d.type ?? (d.clientId ? undefined : visitTypeFor(undefined, 0));
   return {
     ...(d.clientId ? { clientId: d.clientId } : {}),
     clientName: d.clientName,
-    // Only missing if the client was set without it: then nothing is known of them.
-    type: d.type ?? visitTypeFor(undefined, 0),
+    ...(type ? { type } : {}),
     location: d.location!,
   };
 }
@@ -128,25 +129,4 @@ export function visitStepProblem(key: VisitStepKey, d: ReportDraft, context: Vis
       }
       return null;
   }
-}
-
-export const isVisitStepValid = (key: VisitStepKey, d: ReportDraft, context: VisitContext) =>
-  visitStepProblem(key, d, context) === null;
-
-const VISIT_TYPE_OF: Record<ClientStatus, VisitType> = {
-  prospecto: "prospecto",
-  activo: "cliente_actual",
-  inactivo: "cliente_inactivo",
-};
-
-/**
- * The type of a visit to a client. The salesperson doesn't choose it: a new
- * name or a prospect is a prospect, and a client is current unless its last
- * delivery was long ago (`clientStatus`, the rule the office's list uses too).
- */
-export function visitTypeFor(
-  client: { prospect: boolean; lastDeliveryAt: number | null } | undefined,
-  now: number,
-): VisitType {
-  return client ? VISIT_TYPE_OF[clientStatus(client, now)] : "prospecto";
 }

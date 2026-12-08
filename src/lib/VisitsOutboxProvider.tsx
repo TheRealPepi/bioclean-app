@@ -1,36 +1,23 @@
-import { useConvexAuth, useMutation } from "convex/react";
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { useMutation } from "convex/react";
+import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
 import { api } from "../../convex/_generated/api";
 import { errorMessage } from "./errors";
 import { getPosition } from "./geolocation";
 import {
-  canArrive,
+  arrival,
   discard,
-  factsKey,
   isActive,
   isWaiting,
   leave,
   listLocalVisits,
   markMissed,
   needsSync,
-  newLocalVisit,
   patchReport,
   putLocalVisits,
   removeLocalVisitIf,
   saveReport,
   syncWork,
   updateLocalVisit,
-  visitFacts,
-  visitReportArgs,
   withLeftLocation,
   withoutUploads,
   type CheckIn,
@@ -39,12 +26,9 @@ import {
 } from "./localVisit";
 import type { Me } from "./me";
 import { photoBytes, PhotoReadError } from "./outbox";
-import { drainQueue, RETRY_INTERVAL_MS, uploadStoredPhoto, withSyncLock } from "./sync";
-import { useOnline } from "./useOnline";
-
-/** Shown when a tap couldn't be saved on the phone: nothing happened, they can try again. */
-export const STORAGE_ERROR =
-  "No se pudo guardar en el teléfono. Revisa que tenga espacio libre e inténtalo de nuevo.";
+import { drainQueue, STORAGE_ERROR, uploadStoredPhoto } from "./sync";
+import { useUploadQueue } from "./useUploadQueue";
+import { uploadVisit } from "./visitUpload";
 
 // "Terminar visita" must never wait for the GPS: it gets a short while to answer, and a
 // position from a moment ago is as good.
@@ -91,25 +75,16 @@ export function useVisitsOutbox(): VisitsOutbox | null {
 /**
  * Keeps the salesperson's visits on the phone and tells the server about them:
  * each tap ("Empezar visita", "Terminar visita", "Guardar reporte"…) is saved here first, with or
- * without signal, and goes up right away if it can. Like the deliveries'
- * OutboxProvider, what is waiting also goes up when the app opens, when the
- * signal comes back, when they return to the app and every half minute.
+ * without signal, and goes up right away if it can. What is waiting goes up
+ * when the deliveries' does (`useUploadQueue`).
  */
 export function VisitsOutboxProvider({ me, children }: { me: Me; children: ReactNode }) {
-  const online = useOnline();
-  const { isAuthenticated } = useConvexAuth();
   const generateUploadUrl = useMutation(api.visits.generateUploadUrl);
   const recordVisit = useMutation(api.visits.record);
   const reportVisit = useMutation(api.visits.report);
 
   const [visits, setVisits] = useState<LocalVisit[] | null>(null);
   const [uploadingId, setUploadingId] = useState<string | null>(null);
-
-  const canSync = online && isAuthenticated;
-  const canSyncRef = useRef(canSync);
-  useEffect(() => {
-    canSyncRef.current = canSync;
-  }, [canSync]);
 
   const refresh = useCallback(async () => {
     try {
@@ -120,115 +95,49 @@ export function VisitsOutboxProvider({ me, children }: { me: Me; children: React
     }
   }, [me._id]);
 
-  useEffect(() => {
-    void refresh();
-    void navigator.storage?.persist?.().catch(() => {});
-  }, [refresh]);
-
-  const uploadVisit = useCallback(
-    async (visit: LocalVisit) => {
-      const work = syncWork(visit, Date.now());
-      // What was sent, not what the visit is by the time the server answers:
-      // a tap in between still has to go up.
-      const sentFacts = factsKey(visit);
-      if (work.facts) {
-        await recordVisit(visitFacts(visit));
-        await updateLocalVisit(visit.id, (v) => ({ ...v, sentFacts }));
-      }
-      if (!work.report) return;
-
-      // Each id is saved as soon as its photo is up, so a retry only uploads what's missing.
-      let uploads = visit.uploads!;
-      if (!uploads.storefront.photoId) {
-        const photoId = await uploadStoredPhoto(uploads.storefront.photo, generateUploadUrl);
-        uploads = { ...uploads, storefront: { ...uploads.storefront, photoId } };
-        await updateLocalVisit(visit.id, (v) => ({ ...v, uploads }));
-      }
-      if (uploads.card && !uploads.card.photoId) {
-        const photoId = await uploadStoredPhoto(uploads.card.photo, generateUploadUrl);
-        uploads = { ...uploads, card: { ...uploads.card, photoId } };
-        await updateLocalVisit(visit.id, (v) => ({ ...v, uploads }));
-      }
-      await reportVisit(visitReportArgs({ ...visit, uploads }));
-      // The photos are on the server now: no need to keep them here.
-      await updateLocalVisit(visit.id, (v) => ({ ...v, reportSent: true, uploads: undefined, sentFacts }));
-    },
-    [generateUploadUrl, recordVisit, reportVisit],
+  const drain = useCallback(
+    (canSync: () => boolean) =>
+      drainQueue({
+        // Read inside the lock: another tab may have just uploaded some.
+        list: () => listLocalVisits(me._id),
+        canSync,
+        skip: (visit) => {
+          const work = syncWork(visit, Date.now());
+          return !work.facts && !work.report && !work.remove;
+        },
+        upload: (visit) =>
+          uploadVisit(visit, Date.now(), {
+            record: recordVisit,
+            report: reportVisit,
+            uploadPhoto: (photo) => uploadStoredPhoto(photo, generateUploadUrl),
+            update: updateLocalVisit,
+          }),
+        // Only once the server has all of it and nothing more can happen to
+        // it; and not if they tapped something while it was going up.
+        remove: (id) => removeLocalVisitIf(id, (v) => syncWork(v, Date.now()).remove),
+        // Rejected by the server: kept on the phone for the salesperson to
+        // retry, uploading the photos again in case they were the problem.
+        markFailed: async (visit, e) => {
+          await updateLocalVisit(visit.id, (v) => ({
+            ...v,
+            error: e instanceof PhotoReadError ? e.message : errorMessage(e),
+            uploads: withoutUploads(v.uploads),
+          }));
+        },
+        onItem: (visit) => setUploadingId(visit.id),
+        afterItem: async () => {
+          setUploadingId(null);
+          await refresh();
+        },
+      }),
+    [me._id, generateUploadUrl, recordVisit, reportVisit, refresh],
   );
 
-  const running = useRef(false);
-  const runAgain = useRef(false);
-
-  const sync = useCallback(async () => {
-    if (running.current) {
-      runAgain.current = true;
-      return;
-    }
-    running.current = true;
-    try {
-      await withSyncLock(() =>
-        drainQueue({
-          // Read inside the lock: another tab may have just uploaded some.
-          list: () => listLocalVisits(me._id),
-          canSync: () => canSyncRef.current,
-          skip: (visit) => {
-            const work = syncWork(visit, Date.now());
-            return !work.facts && !work.report && !work.remove;
-          },
-          upload: uploadVisit,
-          // Only once the server has all of it and nothing more can happen to
-          // it; and not if they tapped something while it was going up.
-          remove: (id) => removeLocalVisitIf(id, (v) => syncWork(v, Date.now()).remove),
-          // Rejected by the server: kept on the phone for the salesperson to
-          // retry, uploading the photos again in case they were the problem.
-          markFailed: async (visit, e) => {
-            await updateLocalVisit(visit.id, (v) => ({
-              ...v,
-              error: e instanceof PhotoReadError ? e.message : errorMessage(e),
-              uploads: withoutUploads(v.uploads),
-            }));
-          },
-          onItem: (visit) => setUploadingId(visit.id),
-          afterItem: async () => {
-            setUploadingId(null);
-            await refresh();
-          },
-        }),
-      );
-    } catch {
-      // Storage error; the next trigger tries again.
-    } finally {
-      running.current = false;
-    }
-    if (runAgain.current) {
-      runAgain.current = false;
-      void sync();
-    }
-  }, [me._id, uploadVisit, refresh]);
-
-  // On open and whenever the connection comes back.
-  useEffect(() => {
-    if (canSync) void sync();
-  }, [canSync, sync]);
-
-  // Retry periodically while something is waiting (e.g. an upload timed out).
-  const hasPending = visits?.some(needsSync) ?? false;
-  useEffect(() => {
-    if (!canSync || !hasPending) return;
-    const timer = setInterval(() => void sync(), RETRY_INTERVAL_MS);
-    return () => clearInterval(timer);
-  }, [canSync, hasPending, sync]);
-
-  // When the salesperson comes back to the app (phones pause background tabs).
-  useEffect(() => {
-    const onVisible = () => {
-      if (document.visibilityState !== "visible") return;
-      void refresh();
-      if (canSyncRef.current) void sync();
-    };
-    document.addEventListener("visibilitychange", onVisible);
-    return () => document.removeEventListener("visibilitychange", onVisible);
-  }, [refresh, sync]);
+  const { saved, retry } = useUploadQueue({
+    drain,
+    refresh,
+    hasPending: visits?.some(needsSync) ?? false,
+  });
 
   /** One tap on one visit: saved, shown, and sent if there's signal. */
   const write = useCallback(
@@ -238,33 +147,27 @@ export function VisitsOutboxProvider({ me, children }: { me: Me; children: React
       } catch {
         throw new Error(STORAGE_ERROR);
       }
-      await refresh();
-      if (canSyncRef.current) void sync();
+      await saved();
     },
-    [refresh, sync],
+    [saved],
   );
 
   const arrive = useCallback(
     async (checkIn: CheckIn) => {
-      const now = Date.now();
-      const visit = newLocalVisit(me._id, now, checkIn);
+      let started: boolean;
       try {
-        const current = (await listLocalVisits(me._id)).find(isActive);
-        if (!canArrive(current)) {
-          // The screen was behind: there is a visit to finish first.
-          await refresh();
-          return false;
-        }
-        // Arriving here says they left the place before, whenever that was.
-        await putLocalVisits(current ? [markMissed(current, now), visit] : [visit]);
+        const toSave = arrival(await listLocalVisits(me._id), me._id, Date.now(), checkIn);
+        // Null: the screen was behind, there is a visit to finish first.
+        if (toSave) await putLocalVisits(toSave);
+        started = toSave !== null;
       } catch {
         throw new Error(STORAGE_ERROR);
       }
-      await refresh();
-      if (canSyncRef.current) void sync();
-      return true;
+      if (started) await saved();
+      else await refresh();
+      return started;
     },
-    [me._id, refresh, sync],
+    [me._id, refresh, saved],
   );
 
   const leaveVisit = useCallback(
@@ -314,10 +217,9 @@ export function VisitsOutboxProvider({ me, children }: { me: Me; children: React
       } catch {
         // ignore
       }
-      await refresh();
-      void sync();
+      await retry();
     })();
-  }, [me._id, refresh, sync]);
+  }, [me._id, retry]);
 
   const value = useMemo(
     (): VisitsOutbox => ({

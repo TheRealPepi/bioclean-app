@@ -2,7 +2,7 @@ import { ConvexError, v } from "convex/values";
 import type { Id } from "./_generated/dataModel";
 import { mutation, query, type QueryCtx } from "./_generated/server";
 import { getOwned, requireDelivery, requireOffice } from "./lib/access";
-import { cleanName, normalizeKey } from "./lib/text";
+import { byName, cleanName, normalizeKey } from "./lib/text";
 
 const vehicleNamed = (ctx: QueryCtx, companyId: Id<"companies">, key: string) =>
   ctx.db
@@ -23,7 +23,7 @@ export const list = query({
       .collect();
     return vehicles
       .map((veh) => ({ _id: veh._id, name: veh.name, active: veh.active }))
-      .sort((a, b) => a.name.localeCompare(b.name, "es"));
+      .sort(byName);
   },
 });
 

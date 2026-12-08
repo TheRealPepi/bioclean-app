@@ -2,10 +2,15 @@ import type { Id } from "../../convex/_generated/dataModel";
 import { photoBytes, type StoredPhoto } from "./outbox";
 
 // What the phone's upload queues share (deliveries in OutboxProvider, visits in
-// VisitsOutboxProvider): nothing here knows what is being uploaded.
+// VisitsOutboxProvider): nothing here knows what is being uploaded. When they
+// run is in `useUploadQueue`.
+
+/** Shown when a tap couldn't be saved on the phone: nothing happened, they can try again. */
+export const STORAGE_ERROR =
+  "No se pudo guardar en el teléfono. Revisa que tenga espacio libre e inténtalo de nuevo.";
 
 // A photo is a few hundred KB; on a weak signal give up after a minute and retry later.
-export const UPLOAD_TIMEOUT_MS = 60_000;
+const UPLOAD_TIMEOUT_MS = 60_000;
 export const RETRY_INTERVAL_MS = 30_000;
 
 /**

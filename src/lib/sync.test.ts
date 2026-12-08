@@ -1,6 +1,6 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { PhotoReadError } from "./outbox";
-import { drainQueue, UploadNetworkError, uploadStoredPhoto } from "./sync";
+import { drainQueue, UploadNetworkError, uploadStoredPhoto, withSyncLock } from "./sync";
 
 type Item = { id: string; error?: string };
 
@@ -135,4 +135,21 @@ test("an unreadable photo is reported as such, before asking for a URL", async (
   const url = vi.fn(getUrl);
   await expect(uploadStoredPhoto(broken, url)).rejects.toBeInstanceOf(PhotoReadError);
   expect(url).not.toHaveBeenCalled();
+});
+
+test("only one tab uploads at a time, where the browser can tell them apart", async () => {
+  const ran: string[] = [];
+  const request = vi.fn(async (_name: string, fn: () => Promise<void>) => fn());
+  vi.stubGlobal("navigator", { locks: { request } });
+  await withSyncLock(async () => void ran.push("locked"));
+  expect(request).toHaveBeenCalledTimes(1);
+  expect(request.mock.calls[0][0]).toBe("bioclean-sync");
+
+  // An old browser has no locks: it uploads anyway, one queue per tab.
+  vi.stubGlobal("navigator", {});
+  await withSyncLock(async () => void ran.push("unlocked"));
+  expect(ran).toEqual(["locked", "unlocked"]);
+
+  // What the upload throws reaches whoever asked for it.
+  await expect(withSyncLock(() => Promise.reject(new Error("storage")))).rejects.toThrow("storage");
 });

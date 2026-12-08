@@ -29,6 +29,16 @@ export const ROLE_HELP: Record<Role, string> = {
   sales: "Registra sus visitas a clientes y prospectos desde su teléfono y ve sus rutas.",
 };
 
+/**
+ * Which phone app someone works in, away from the office and often from the
+ * signal: the salesperson's, the driver's, or none. Theirs is the profile and
+ * the data the phone keeps for when there is no signal.
+ */
+export function fieldApp(me: Pick<Me, "can"> | null | undefined): "sales" | "driver" | null {
+  if (me?.can.includes("visit")) return "sales";
+  return me?.can.includes("deliver") ? "driver" : null;
+}
+
 /** The member `users.me` describes, or null for someone who isn't in a company. */
 export function memberFrom(result: MeResult | null | undefined): Me | null {
   // Also missing altogether, in a profile stored by an older version of the app.

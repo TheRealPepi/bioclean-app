@@ -1,13 +1,17 @@
 import { useQuery } from "convex/react";
-import { useMemo, useRef } from "react";
-import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { useMemo } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 import { api } from "../../../convex/_generated/api";
 import { normalizeKey } from "../../../convex/lib/text";
+import { CountChips } from "../../components/CountChips";
 import { CenteredSpinner } from "../../components/Spinner";
-import { VisitResultBadge, VisitStatusBadge } from "../../components/VisitResultBadge";
+import { VisitOutcomeBadge } from "../../components/VisitResultBadge";
 import { DAY_MS, formatDay, formatShort, isoDate, startOfDay } from "../../lib/dates";
+import { useKeepPrevious } from "../../lib/useKeepPrevious";
 import { useNow } from "../../lib/useNow";
+import { useParamUpdater } from "../../lib/useParamUpdater";
 import {
+  countVisitResults,
   formatAmount,
   isVisitResult,
   isVisitStatus,
@@ -19,9 +23,9 @@ import {
   VISIT_TYPE_LABEL,
   VISIT_TYPES,
   visitDurationLabel,
+  visitOutcome,
   visitResultStyle,
   visitStatus,
-  type VisitResult,
 } from "../../lib/visit";
 import base from "./DeliveriesPage.module.css";
 import styles from "./VisitsPage.module.css";
@@ -34,7 +38,7 @@ import styles from "./VisitsPage.module.css";
 export function VisitsPage() {
   const navigate = useNavigate();
   const location = useLocation();
-  const [params, setParams] = useSearchParams();
+  const [params, update] = useParamUpdater();
 
   const today = isoDate();
   const from = params.get("desde") || today;
@@ -51,29 +55,17 @@ export function VisitsPage() {
   // A visit goes from "en visita" to "sin reporte" by the clock alone.
   const now = useNow();
 
-  const update = (key: string, value: string | null) =>
-    setParams(
-      (prev) => {
-        const next = new URLSearchParams(prev);
-        if (value) next.set(key, value);
-        else next.delete(key);
-        return next;
-      },
-      { replace: true },
-    );
-
   const [lo, hi] = from <= to ? [from, to] : [to, from];
-  const loaded = useQuery(api.visits.list, {
-    from: startOfDay(lo),
-    to: startOfDay(hi) + DAY_MS,
-    // Asked of the server: a client's visits of a whole year are few, the
-    // company's may be more than the list brings.
-    ...(clientId ? { clientId } : {}),
-  });
-  // Keep showing the previous results while a new date range loads.
-  const lastLoaded = useRef(loaded);
-  if (loaded !== undefined) lastLoaded.current = loaded;
-  const visits = loaded ?? lastLoaded.current;
+  // The previous results stay on screen while a new date range loads.
+  const visits = useKeepPrevious(
+    useQuery(api.visits.list, {
+      from: startOfDay(lo),
+      to: startOfDay(hi) + DAY_MS,
+      // Asked of the server: a client's visits of a whole year are few, the
+      // company's may be more than the list brings.
+      ...(clientId ? { clientId } : {}),
+    }),
+  );
 
   const salespeople = useQuery(api.users.listSalespeople);
 
@@ -101,17 +93,9 @@ export function VisitsPage() {
           normalizeKey(v.clientName ?? "").includes(key) ||
           normalizeKey(v.contactName ?? "").includes(key)),
     );
-    // How it ended, for the visits that did: one without its report, or
-    // discarded, counts in none.
-    const ended = (v: (typeof matching)[number]) => (v.discardedAt === null ? v.result : null);
-    const counts = Object.fromEntries(VISIT_RESULTS.map((r) => [r, 0])) as Record<VisitResult, number>;
-    matching.forEach((v) => {
-      const r = ended(v);
-      if (r) counts[r]++;
-    });
     return {
-      counts: { ...counts, all: matching.length },
-      rows: result ? matching.filter((v) => ended(v) === result) : matching,
+      counts: countVisitResults(matching),
+      rows: result ? matching.filter((v) => visitOutcome(v) === result) : matching,
     };
   }, [visits, salespersonId, clientId, type, status, search, result, now]);
 
@@ -216,30 +200,19 @@ export function VisitsPage() {
         </label>
       </section>
 
-      <div className={base.chips} role="group" aria-label="Filtrar por resultado">
-        <button
-          type="button"
-          className={`${base.chip} ${base.chipAll} ${result === null ? base.chipActive : ""}`}
-          onClick={() => update("resultado", null)}
-          aria-pressed={result === null}
-        >
-          <strong>{counts.all}</strong>
-          <span>Todas</span>
-        </button>
-        {VISIT_RESULTS.map((r) => (
-          <button
-            key={r}
-            type="button"
-            className={`${base.chip} ${result === r ? base.chipActive : ""}`}
-            style={visitResultStyle(r)}
-            onClick={() => update("resultado", result === r ? null : r)}
-            aria-pressed={result === r}
-          >
-            <strong>{counts[r]}</strong>
-            <span>{VISIT_RESULT_META[r].label}</span>
-          </button>
-        ))}
-      </div>
+      <CountChips
+        label="Filtrar por resultado"
+        allLabel="Todas"
+        total={counts.all}
+        options={VISIT_RESULTS.map((r) => ({
+          key: r,
+          label: VISIT_RESULT_META[r].label,
+          count: counts[r],
+          style: visitResultStyle(r),
+        }))}
+        selected={result}
+        onSelect={(r) => update("resultado", r)}
+      />
 
       <div className={base.toolbar}>
         <span className={base.count}>
@@ -253,7 +226,7 @@ export function VisitsPage() {
         ) : rows.length === 0 ? (
           <div className={base.empty}>No hay visitas con estos filtros.</div>
         ) : (
-          <table className={styles.table}>
+          <table className={`${base.table} ${styles.visits}`}>
             <thead>
               <tr>
                 <th>Llegada</th>
@@ -273,8 +246,8 @@ export function VisitsPage() {
                   onClick={() => openVisit(v._id)}
                   onKeyDown={(e) => e.key === "Enter" && openVisit(v._id)}
                 >
-                  <td className={styles.date}>{formatShort(v.arrivedAt)}</td>
-                  <td className={styles.client}>
+                  <td className={base.date}>{formatShort(v.arrivedAt)}</td>
+                  <td className={base.client}>
                     {v.clientName ?? <span className={styles.none}>Sin cliente</span>}
                     {v.contactName && <span className={styles.sub}>{v.contactName}</span>}
                   </td>
@@ -286,12 +259,7 @@ export function VisitsPage() {
                     {visitDurationLabel(v, now) || <span className={styles.none}>—</span>}
                   </td>
                   <td className={styles.result}>
-                    {/* How it ended, once they said; until then, how far along it is. */}
-                    {v.result && v.discardedAt === null ? (
-                      <VisitResultBadge result={v.result} />
-                    ) : (
-                      <VisitStatusBadge status={visitStatus(v, now)} />
-                    )}
+                    <VisitOutcomeBadge visit={v} now={now} />
                     {v.orderAmount !== null && v.discardedAt === null && (
                       <span className={styles.amount}>{formatAmount(v.orderAmount)}</span>
                     )}

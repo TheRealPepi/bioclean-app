@@ -4,12 +4,20 @@ import { mutation, query, type MutationCtx, type QueryCtx } from "./_generated/s
 import { getCompany, getOwned, requireDelivery, requireOffice, requireVisits } from "./lib/access";
 import { isValidPoint } from "./lib/geo";
 import { deliveredAt, deliveryRow, visitRow } from "./lib/rows";
-import { cleanEmail, cleanName, cleanPhone, isEmail, isPhone, normalizeKey } from "./lib/text";
-import { cleanText, MAX_CONTACT_NAME } from "./lib/visits";
+import {
+  byName,
+  cleanEmail,
+  cleanName,
+  cleanPhone,
+  cleanText,
+  isEmail,
+  isPhone,
+  MAX_CLIENT_ADDRESS,
+  MAX_CLIENT_NOTES,
+  normalizeKey,
+} from "./lib/text";
+import { MAX_CONTACT_NAME } from "./lib/visits";
 import { notifyChannel } from "./schema";
-
-export const MAX_CLIENT_ADDRESS = 200;
-export const MAX_CLIENT_NOTES = 1000;
 
 /** How many of a client's latest deliveries and visits its page lists. */
 const RECENT = 10;
@@ -19,6 +27,13 @@ const companyClients = (ctx: QueryCtx, companyId: Id<"companies">) =>
     .query("clients")
     .withIndex("by_company_normalized", (q) => q.eq("companyId", companyId))
     .collect();
+
+/** The company's client with this id; refused if it was deleted meanwhile (merged into another). */
+async function requireClient(ctx: QueryCtx, companyId: Id<"companies">, clientId: Id<"clients">) {
+  const client = await getOwned(ctx, companyId, clientId);
+  if (!client) throw new ConvexError("El cliente ya no existe.");
+  return client;
+}
 
 /** The clients a delivery can be for: a salesperson's prospects aren't among them yet. */
 export const list = query({
@@ -35,7 +50,7 @@ export const list = query({
         lastDeliveryAt: c.lastDeliveryAt ?? null,
         location: c.location ?? null,
       }))
-      .sort((a, b) => a.name.localeCompare(b.name, "es"));
+      .sort(byName);
   },
 });
 
@@ -66,25 +81,26 @@ export const listAdmin = query({
   handler: async (ctx) => {
     const { companyId } = await requireOffice(ctx);
     const clients = await companyClients(ctx, companyId);
-    return clients.map(adminRow).sort((a, b) => a.name.localeCompare(b.name, "es"));
+    return clients.map(adminRow).sort(byName);
   },
 });
 
-/** A client's visits, newest first, without the ones the salesperson cancelled. */
-async function visitsOf(ctx: QueryCtx, clientId: Id<"clients">) {
-  const visits = await ctx.db
+/**
+ * A client's visits, newest first, without the ones the salesperson discarded.
+ * `clientId` is a client already known to be the caller's company's.
+ */
+const visitsOf = (ctx: QueryCtx, clientId: Id<"clients">) =>
+  ctx.db
     .query("visits")
     .withIndex("by_client", (q) => q.eq("clientId", clientId))
     .order("desc")
-    .collect();
-  return visits.filter((visit) => visit.discardedAt === undefined);
-}
+    .filter((q) => q.eq(q.field("discardedAt"), undefined));
 
 /**
  * When each client was last visited, for the office's list; a client that was
  * never visited isn't in it. Apart from `listAdmin`, which the route builder
- * and the filters read too: this one reads every client's visits, and runs
- * again whenever a visit changes.
+ * and the filters read too: this one reads the latest visit of every client,
+ * and runs again whenever a visit changes.
  */
 export const lastVisits = query({
   args: {},
@@ -93,7 +109,7 @@ export const lastVisits = query({
     const clients = await companyClients(ctx, companyId);
     const last = await Promise.all(
       clients.map(async (client) => {
-        const [visit] = await visitsOf(ctx, client._id);
+        const visit = await visitsOf(ctx, client._id).first();
         return visit ? { clientId: client._id, lastVisitAt: visit.arrivedAt } : null;
       }),
     );
@@ -123,7 +139,7 @@ export const get = query({
       .withIndex("by_client", (q) => q.eq("clientId", client._id))
       .first();
 
-    const visits = await visitsOf(ctx, client._id);
+    const visits = await visitsOf(ctx, client._id).collect();
     const reported = visits.filter((visit) => visit.reportedAt !== undefined);
 
     // One entry per person, as of the last time a salesperson spoke with them.
@@ -183,7 +199,7 @@ export const listForVisits = query({
         prospect: c.prospect === true,
         lastDeliveryAt: c.lastDeliveryAt ?? null,
       }))
-      .sort((a, b) => a.name.localeCompare(b.name, "es"));
+      .sort(byName);
   },
 });
 
@@ -247,8 +263,7 @@ export const rename = mutation({
   args: { clientId: v.id("clients"), name: v.string() },
   handler: async (ctx, { clientId, name }) => {
     const { companyId } = await requireOffice(ctx);
-    const client = await getOwned(ctx, companyId, clientId);
-    if (!client) throw new ConvexError("El cliente ya no existe.");
+    await requireClient(ctx, companyId, clientId);
 
     const clean = cleanName(name);
     const key = normalizeKey(clean);
@@ -282,8 +297,7 @@ export const updateBilling = mutation({
   },
   handler: async (ctx, args) => {
     const { companyId } = await requireOffice(ctx);
-    const client = await getOwned(ctx, companyId, args.clientId);
-    if (!client) throw new ConvexError("El cliente ya no existe.");
+    await requireClient(ctx, companyId, args.clientId);
     const { phoneCountryCode } = await getCompany(ctx, companyId);
 
     const email = cleanEmail(args.email);
@@ -336,8 +350,7 @@ export const updateDetails = mutation({
   },
   handler: async (ctx, args) => {
     const { companyId } = await requireOffice(ctx);
-    const client = await getOwned(ctx, companyId, args.clientId);
-    if (!client) throw new ConvexError("El cliente ya no existe.");
+    await requireClient(ctx, companyId, args.clientId);
     const { phoneCountryCode } = await getCompany(ctx, companyId);
 
     const contactName = cleanText(args.contactName);
@@ -381,8 +394,7 @@ export const setProspect = mutation({
   args: { clientId: v.id("clients"), prospect: v.boolean() },
   handler: async (ctx, { clientId, prospect }) => {
     const { companyId } = await requireOffice(ctx);
-    const client = await getOwned(ctx, companyId, clientId);
-    if (!client) throw new ConvexError("El cliente ya no existe.");
+    const client = await requireClient(ctx, companyId, clientId);
     if (prospect && client.deliveryCount > 0) {
       throw new ConvexError("Un cliente con entregas no puede volver a ser prospecto.");
     }
@@ -396,9 +408,8 @@ export const merge = mutation({
   handler: async (ctx, { fromId, intoId }) => {
     const { companyId } = await requireOffice(ctx);
     if (fromId === intoId) throw new ConvexError("Elige un cliente distinto.");
-    const from = await getOwned(ctx, companyId, fromId);
-    const into = await getOwned(ctx, companyId, intoId);
-    if (!from || !into) throw new ConvexError("El cliente ya no existe.");
+    const from = await requireClient(ctx, companyId, fromId);
+    const into = await requireClient(ctx, companyId, intoId);
 
     await setClientOfRecords(ctx, fromId, intoId, into.name);
     await ctx.db.patch(intoId, {
@@ -449,8 +460,7 @@ export const clearLocation = mutation({
   args: { clientId: v.id("clients") },
   handler: async (ctx, { clientId }) => {
     const { companyId } = await requireOffice(ctx);
-    const client = await getOwned(ctx, companyId, clientId);
-    if (!client) throw new ConvexError("El cliente ya no existe.");
+    await requireClient(ctx, companyId, clientId);
     await ctx.db.patch(clientId, { location: undefined });
   },
 });
@@ -463,8 +473,7 @@ export const setLocation = mutation({
   },
   handler: async (ctx, { clientId, location }) => {
     const { companyId } = await requireOffice(ctx);
-    const client = await getOwned(ctx, companyId, clientId);
-    if (!client) throw new ConvexError("El cliente ya no existe.");
+    await requireClient(ctx, companyId, clientId);
     if (!isValidPoint(location)) throw new ConvexError("La ubicación no es válida.");
     await ctx.db.patch(clientId, { location });
   },

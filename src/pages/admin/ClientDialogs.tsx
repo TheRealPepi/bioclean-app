@@ -3,7 +3,8 @@ import type { FunctionReturnType } from "convex/server";
 import { useState } from "react";
 import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
-import { normalizeKey } from "../../../convex/lib/text";
+import { MAX_CLIENT_ADDRESS, MAX_CLIENT_NOTES, normalizeKey } from "../../../convex/lib/text";
+import { MAX_CONTACT_NAME } from "../../../convex/lib/visits";
 import { Modal } from "../../components/Modal";
 import { formatDay, formatShort, startOfDay } from "../../lib/dates";
 import { errorMessage } from "../../lib/errors";
@@ -12,6 +13,7 @@ import {
   REMINDER_KIND_LABEL,
   type NotifyChannel,
 } from "../../lib/payment";
+import { useSave } from "../../lib/useSave";
 import styles from "./ListPage.module.css";
 
 // What the office does to one client, from its page: rename it, merge it into
@@ -28,19 +30,13 @@ export function RenameClientForm({
 }) {
   const rename = useMutation(api.clients.rename);
   const [name, setName] = useState(client.name);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { saving, error, run } = useSave();
 
   async function save() {
-    setSaving(true);
-    setError(null);
-    try {
+    await run(async () => {
       await rename({ clientId: client._id, name });
       onDone();
-    } catch (e) {
-      setError(errorMessage(e));
-      setSaving(false);
-    }
+    });
   }
 
   return (
@@ -86,8 +82,7 @@ export function MergeClientDialog({
   const clients = useQuery(api.clients.listAdmin);
   const [filter, setFilter] = useState("");
   const [intoId, setIntoId] = useState<Id<"clients"> | "">("");
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { saving, error, run } = useSave();
 
   const key = normalizeKey(filter);
   const options = (clients ?? []).filter(
@@ -97,14 +92,9 @@ export function MergeClientDialog({
 
   async function confirm() {
     if (!intoId) return;
-    setSaving(true);
-    setError(null);
-    try {
+    await run(async () => {
       await onConfirm(intoId);
-    } catch (e) {
-      setError(errorMessage(e));
-      setSaving(false);
-    }
+    });
   }
 
   return (
@@ -190,8 +180,7 @@ export function ClientDetailsDialog({
   const [phone, setPhone] = useState(start.phone ? `+${start.phone}` : "");
   const [address, setAddress] = useState(start.address ?? "");
   const [notes, setNotes] = useState(start.notes ?? "");
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { saving, error, run } = useSave();
 
   const dirty =
     contactName.trim() !== (client.contactName ?? "") ||
@@ -200,15 +189,10 @@ export function ClientDetailsDialog({
     notes.trim() !== (client.notes ?? "");
 
   async function save() {
-    setSaving(true);
-    setError(null);
-    try {
+    await run(async () => {
       await update({ clientId: client._id, contactName, phone, address, notes });
       onClose();
-    } catch (e) {
-      setError(errorMessage(e));
-      setSaving(false);
-    }
+    });
   }
 
   return (
@@ -248,7 +232,7 @@ export function ClientDetailsDialog({
           <input
             className="input"
             placeholder="Nombre de la persona"
-            maxLength={80}
+            maxLength={MAX_CONTACT_NAME}
             value={contactName}
             onChange={(e) => setContactName(e.target.value)}
           />
@@ -268,7 +252,7 @@ export function ClientDetailsDialog({
           <input
             className="input"
             placeholder="Calle, número, colonia"
-            maxLength={200}
+            maxLength={MAX_CLIENT_ADDRESS}
             value={address}
             onChange={(e) => setAddress(e.target.value)}
           />
@@ -279,7 +263,7 @@ export function ClientDetailsDialog({
             className={`input ${styles.notesInput}`}
             rows={4}
             placeholder="Horarios, indicaciones para entregar, acuerdos…"
-            maxLength={1000}
+            maxLength={MAX_CLIENT_NOTES}
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
           />
@@ -304,8 +288,7 @@ export function BillingDialog({ client, onClose }: { client: AdminClient; onClos
   const [whatsapp, setWhatsapp] = useState(client.whatsapp ? `+${client.whatsapp}` : "");
   const [creditDays, setCreditDays] = useState(client.creditDays?.toString() ?? "");
   const [notifyBy, setNotifyBy] = useState<NotifyChannel | "">(client.notifyBy ?? "");
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { saving, error, run } = useSave();
 
   const dirty =
     email.trim().toLowerCase() !== (client.email ?? "") ||
@@ -314,9 +297,7 @@ export function BillingDialog({ client, onClose }: { client: AdminClient; onClos
     notifyBy !== (client.notifyBy ?? "");
 
   async function save() {
-    setSaving(true);
-    setError(null);
-    try {
+    await run(async () => {
       await update({
         clientId: client._id,
         email,
@@ -325,10 +306,7 @@ export function BillingDialog({ client, onClose }: { client: AdminClient; onClos
         notifyBy: notifyBy || null,
       });
       onClose();
-    } catch (e) {
-      setError(errorMessage(e));
-      setSaving(false);
-    }
+    });
   }
 
   return (

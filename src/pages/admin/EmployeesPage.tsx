@@ -1,13 +1,17 @@
 import { useQuery } from "convex/react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import { api } from "../../../convex/_generated/api";
+import type { Role } from "../../../convex/lib/access";
+import { CountChips } from "../../components/CountChips";
 import { CenteredSpinner } from "../../components/Spinner";
 import { formatShort, isoDate, shiftDays } from "../../lib/dates";
+import { listLink } from "../../lib/listLink";
 import { ROLE_LABELS } from "../../lib/me";
-import base from "./DeliveriesPage.module.css";
+import { ROUTE_KIND_COPY } from "../../lib/routes";
+import { useParamUpdater } from "../../lib/useParamUpdater";
 import styles from "./ListPage.module.css";
 
-type EmployeeType = "driver" | "sales";
+type EmployeeType = Extract<Role, "driver" | "sales">;
 
 /** What changes between a driver and a salesperson: the wording and where their row leads. */
 const TYPES: Record<
@@ -28,21 +32,21 @@ const TYPES: Record<
   driver: {
     param: "chofer",
     chip: "Choferes",
-    person: "Chofer",
-    count: "Entregas",
+    person: ROUTE_KIND_COPY.deliveries.role,
+    count: ROUTE_KIND_COPY.deliveries.label,
     last: "Última entrega",
     units: (count) => (count === 1 ? "1 entrega" : `${count} entregas`),
-    link: (id, from, to) => `/entregas?chofer=${id}&desde=${from}&hasta=${to}`,
+    link: (id, from, to) => listLink("entregas", { chofer: id, desde: from, hasta: to }),
     linkTitle: "Ver sus entregas de los últimos 30 días",
   },
   sales: {
     param: "vendedor",
     chip: "Vendedores",
-    person: "Vendedor",
-    count: "Visitas",
+    person: ROUTE_KIND_COPY.visits.role,
+    count: ROUTE_KIND_COPY.visits.label,
     last: "Última visita",
     units: (count) => (count === 1 ? "1 visita" : `${count} visitas`),
-    link: (id, from, to) => `/visitas?vendedor=${id}&desde=${from}&hasta=${to}`,
+    link: (id, from, to) => listLink("visitas", { vendedor: id, desde: from, hasta: to }),
     linkTitle: "Ver sus visitas de los últimos 30 días",
   },
 };
@@ -50,7 +54,7 @@ const TYPE_ORDER: EmployeeType[] = ["driver", "sales"];
 
 export function EmployeesPage() {
   const navigate = useNavigate();
-  const [params, setParams] = useSearchParams();
+  const [params, update] = useParamUpdater();
   const data = useQuery(api.users.listEmployees);
 
   if (data === undefined) return <CenteredSpinner />;
@@ -66,17 +70,6 @@ export function EmployeesPage() {
     : null;
   // The type the columns are worded for; null when the table mixes both.
   const view = selected ?? (present.length === 1 ? present[0] : null);
-
-  const select = (type: EmployeeType | null) =>
-    setParams(
-      (prev) => {
-        const next = new URLSearchParams(prev);
-        if (type) next.set("tipo", TYPES[type].param);
-        else next.delete("tipo");
-        return next;
-      },
-      { replace: true },
-    );
 
   const employees = selected ? data.employees.filter((e) => e.type === selected) : data.employees;
   const pending = selected ? data.pending.filter((p) => p.role === selected) : data.pending;
@@ -99,33 +92,19 @@ export function EmployeesPage() {
       </div>
 
       {showChips && (
-        <div
-          className={`${base.chips} ${styles.typeChips}`}
-          role="group"
-          aria-label="Filtrar por tipo de empleado"
-        >
-          <button
-            type="button"
-            className={`${base.chip} ${base.chipAll} ${selected === null ? base.chipActive : ""}`}
-            onClick={() => select(null)}
-            aria-pressed={selected === null}
-          >
-            <strong>{data.employees.length}</strong>
-            <span>Todos</span>
-          </button>
-          {TYPE_ORDER.map((type) => (
-            <button
-              key={type}
-              type="button"
-              className={`${base.chip} ${selected === type ? base.chipActive : ""}`}
-              onClick={() => select(selected === type ? null : type)}
-              aria-pressed={selected === type}
-            >
-              <strong>{counts[type]}</strong>
-              <span>{TYPES[type].chip}</span>
-            </button>
-          ))}
-        </div>
+        <CountChips
+          className={styles.typeChips}
+          label="Filtrar por tipo de empleado"
+          allLabel="Todos"
+          total={data.employees.length}
+          options={TYPE_ORDER.map((type) => ({
+            key: type,
+            label: TYPES[type].chip,
+            count: counts[type],
+          }))}
+          selected={selected}
+          onSelect={(type) => update("tipo", type && TYPES[type].param)}
+        />
       )}
 
       <section className={`card ${styles.tableCard}`}>

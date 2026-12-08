@@ -1,12 +1,10 @@
 // @vitest-environment edge-runtime
 import { expect, test } from "vitest";
 import { api } from "./_generated/api";
-import { ADMIN_EMAIL, FAR, HERE, OUTSIDER_EMAIL, setup } from "./test.setup";
-
-const ANY_TIME = { from: 0, to: Number.MAX_SAFE_INTEGER };
+import { ADMIN_EMAIL, ANY_TIME, FAR, HERE, OUTSIDER_EMAIL, setup } from "./test.setup";
 
 test("only the users of a company can use the app, and only its office sees everything", async () => {
-  const { t, companyId, asOwner, asAdmin, asOffice, asDriver, asOutsider, deliveryArgs } =
+  const { t, asOwner, asAdmin, asOffice, asDriver, asOutsider, deliveryArgs, memberId } =
     await setup();
 
   await expect(t.mutation(api.deliveries.create, await deliveryArgs())).rejects.toThrow(
@@ -33,17 +31,10 @@ test("only the users of a company can use the app, and only its office sees ever
   expect(await asOutsider.query(api.deliveries.list, ANY_TIME)).toHaveLength(1);
 
   // Removing a user takes effect on their very next call.
-  const members = await t.run(
-    async (ctx) =>
-      await ctx.db
-        .query("members")
-        .withIndex("by_company", (q) => q.eq("companyId", companyId))
-        .collect(),
-  );
-  const memberId = (email: string) => members.find((m) => m.email === email)!._id;
-  await asAdmin.mutation(api.members.remove, { memberId: memberId(OUTSIDER_EMAIL) });
+  const admin = await memberId(ADMIN_EMAIL);
+  await asAdmin.mutation(api.members.remove, { memberId: await memberId(OUTSIDER_EMAIL) });
   await expect(asOutsider.query(api.deliveries.list, ANY_TIME)).rejects.toThrow("No tienes acceso");
-  await asOwner.mutation(api.members.remove, { memberId: memberId(ADMIN_EMAIL) });
+  await asOwner.mutation(api.members.remove, { memberId: admin });
   await expect(asAdmin.query(api.deliveries.list, ANY_TIME)).rejects.toThrow("No tienes acceso");
 });
 

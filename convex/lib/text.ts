@@ -1,8 +1,18 @@
-// Shared by the backend and the frontend (client combobox).
+// Shared by the backend and the frontend (client combobox, forms).
+
+/** Trimmed, with single spaces. */
+export const cleanText = (text: string) => text.trim().replace(/\s+/g, " ");
+
+/** In the order of their names, as Spanish sorts them. */
+export const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name, "es");
+
+/** How long what the office writes about a client can be (`clients.updateDetails`). */
+export const MAX_CLIENT_ADDRESS = 200;
+export const MAX_CLIENT_NOTES = 1000;
 
 /** Display form of a client name: trimmed, single spaces, uppercase. */
 export function cleanName(name: string): string {
-  return name.trim().replace(/\s+/g, " ").toUpperCase();
+  return cleanText(name).toUpperCase();
 }
 
 /** Comparison key: ignores accents, punctuation and spacing differences. */

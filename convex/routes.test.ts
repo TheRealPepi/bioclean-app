@@ -2,7 +2,7 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import { MAX_ROUTE_STOPS, ROUTE_KEEP_MS, ROUTE_TTL_MS } from "./lib/routes";
-import { FAR, HERE, setup, setupVisits } from "./test.setup";
+import { FAR, HERE, SALES_EMAIL, setup, setupVisits } from "./test.setup";
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
@@ -11,28 +11,8 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-/** A setup plus a way to add clients, with or without a saved location. */
-function withClients<Base extends Awaited<ReturnType<typeof setup>>>(base: Base) {
-  const client = (name: string, location?: typeof HERE) =>
-    base.t.run(
-      async (ctx) =>
-        await ctx.db.insert("clients", {
-          companyId: base.companyId,
-          name,
-          normalizedName: name,
-          deliveryCount: 0,
-          location,
-        }),
-    );
-  return { ...base, client };
-}
-
-const setupRoutes = async () => withClients(await setup());
-/** With salespeople too. */
-const setupVisitRoutes = async () => withClients(await setupVisits());
-
 test("a route needs a driver with access and stops that can be reached", async () => {
-  const { t, asAdmin, asDriver, driverId, rivalDriverId, client } = await setupRoutes();
+  const { t, asAdmin, asDriver, driverId, rivalDriverId, client } = await setup();
   const hotel = await client("HOTEL", HERE);
   const noLocation = await client("TIENDA NUEVA");
   const create = (stops: { clientId: typeof hotel; location?: typeof HERE }[], driver = driverId) =>
@@ -71,7 +51,7 @@ test("a route needs a driver with access and stops that can be reached", async (
 });
 
 test("a route copies each client's location, or the one the office chose for it", async () => {
-  const { asAdmin, driverId, client } = await setupRoutes();
+  const { asAdmin, driverId, client } = await setup();
   const hotel = await client("HOTEL", HERE);
   const noLocation = await client("TIENDA NUEVA");
   await asAdmin.mutation(api.settings.setBase, { base: FAR });
@@ -99,7 +79,7 @@ test("a route copies each client's location, or the one the office chose for it"
 test("a stop counts as delivered once the client gets a delivery after the route was made", async () => {
   // The test moves the clock itself: this is about what happened before and after.
   vi.useFakeTimers({ toFake: ["Date"] });
-  const { asAdmin, asDriver, asOtherDriver, driverId, client, deliveryArgs } = await setupRoutes();
+  const { asAdmin, asDriver, asOtherDriver, driverId, client, deliveryArgs } = await setup();
   const hotel = await client("HOTEL", HERE);
   const restaurant = await client("RESTAURANTE", FAR);
   const deliver = async (clientId: typeof hotel, invoice: string) =>
@@ -135,7 +115,7 @@ test("a stop counts as delivered once the client gets a delivery after the route
 test("a salesperson's route is one of visits: a visit ticks a stop off, a delivery doesn't", async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   const { asAdmin, asDriver, asSales, asOtherSales, salesId, client, deliveryArgs, arrivalArgs } =
-    await setupVisitRoutes();
+    await setupVisits();
   const hotel = await client("HOTEL", HERE);
   const restaurant = await client("RESTAURANTE", FAR);
   const visit = (clientId: typeof hotel, clientName: string) =>
@@ -179,7 +159,7 @@ test("a salesperson's route is one of visits: a visit ticks a stop off, a delive
 test("a route given to someone of the other role changes kind", async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   const { t, companyId, asAdmin, asDriver, asSales, driverId, salesId, client, arrivalArgs } =
-    await setupVisitRoutes();
+    await setupVisits();
   const hotel = await client("HOTEL", HERE);
   const route = { stops: [{ clientId: hotel }], returnToBase: false };
   const routeId = await asAdmin.mutation(api.routes.create, { ...route, driverId });
@@ -212,7 +192,7 @@ test("a route given to someone of the other role changes kind", async () => {
 });
 
 test("editing a route keeps when it expires, and an expired route can't be edited", async () => {
-  const { t, asAdmin, driverId, otherDriverId, client } = await setupRoutes();
+  const { t, asAdmin, driverId, otherDriverId, client } = await setup();
   const hotel = await client("HOTEL", HERE);
   const restaurant = await client("RESTAURANTE", FAR);
   const routeId = await asAdmin.mutation(api.routes.create, {
@@ -238,7 +218,7 @@ test("editing a route keeps when it expires, and an expired route can't be edite
 });
 
 test("the daily cleanup deletes only routes that expired more than 30 days ago", async () => {
-  const { t, companyId, driverId } = await setupRoutes();
+  const { t, companyId, driverId } = await setup();
   const route = (expiresAt: number) =>
     t.run(
       async (ctx) =>
@@ -260,4 +240,112 @@ test("the daily cleanup deletes only routes that expired more than 30 days ago",
   const left = await t.run(async (ctx) => await ctx.db.query("routes").collect());
   expect(left.map((r) => r._id)).toEqual([recent, active]);
   expect(left.map((r) => r._id)).not.toContain(old);
+});
+
+test("only the office plans routes: a salesperson or a driver can't make, change or delete one", async () => {
+  const { asAdmin, asOffice, asDriver, asSales, driverId, salesId, client } = await setupVisits();
+  const hotel = await client("HOTEL", HERE);
+  const route = { stops: [{ clientId: hotel }], returnToBase: false };
+  const routeId = await asAdmin.mutation(api.routes.create, { ...route, driverId: salesId });
+
+  const refused = "Solo el administrador";
+  for (const who of [asSales, asDriver]) {
+    await expect(who.mutation(api.routes.create, { ...route, driverId: salesId })).rejects.toThrow(refused);
+    await expect(who.mutation(api.routes.update, { ...route, routeId, driverId })).rejects.toThrow(refused);
+    await expect(who.mutation(api.routes.remove, { routeId })).rejects.toThrow(refused);
+    await expect(who.query(api.routes.listAdmin, {})).rejects.toThrow(refused);
+  }
+  // It is still there, and still the salesperson's.
+  expect(await asSales.query(api.routes.listMine, {})).toMatchObject([{ _id: routeId, kind: "visits" }]);
+
+  // Anyone from the office deletes it, and it is gone from the phone too.
+  await asOffice.mutation(api.routes.remove, { routeId });
+  expect(await asAdmin.query(api.routes.listAdmin, {})).toEqual([]);
+  expect(await asSales.query(api.routes.listMine, {})).toEqual([]);
+  // Deleted again from another tab: there is nothing left to do, and nothing to complain about.
+  await asOffice.mutation(api.routes.remove, { routeId });
+});
+
+test("a route given back to a driver is one of deliveries again", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  const { asAdmin, asDriver, asSales, driverId, salesId, client, deliveryArgs, arrivalArgs } =
+    await setupVisits();
+  const hotel = await client("HOTEL", HERE);
+  const route = { stops: [{ clientId: hotel }], returnToBase: false };
+  const routeId = await asAdmin.mutation(api.routes.create, { ...route, driverId: salesId });
+
+  vi.setSystemTime(Date.now() + HOUR_MS);
+  await asSales.mutation(
+    api.visits.record,
+    arrivalArgs({ clientId: hotel, clientName: "HOTEL", type: "cliente_actual", arrivedAt: Date.now() }),
+  );
+  expect(await asSales.query(api.routes.listMine, {})).toMatchObject([
+    { kind: "visits", stops: [{ done: true }] },
+  ]);
+
+  // The visit made there doesn't count as the delivery.
+  await asAdmin.mutation(api.routes.update, { ...route, routeId, driverId });
+  expect(await asSales.query(api.routes.listMine, {})).toEqual([]);
+  expect(await asDriver.query(api.routes.listMine, {})).toMatchObject([
+    { _id: routeId, kind: "deliveries", driverName: "Chofer Uno", stops: [{ done: false, delivered: false }] },
+  ]);
+  expect(await asAdmin.query(api.routes.listAdmin, {})).toMatchObject([{ _id: routeId, kind: "deliveries" }]);
+
+  vi.setSystemTime(Date.now() + HOUR_MS);
+  await asDriver.mutation(
+    api.deliveries.create,
+    await deliveryArgs({ clientId: hotel, clientName: "", invoice: "F-1" }),
+  );
+  expect(await asDriver.query(api.routes.listMine, {})).toMatchObject([
+    { kind: "deliveries", stops: [{ done: true, delivered: true }] },
+  ]);
+});
+
+test("a route is of the work its person does now: one from before they changed role is not theirs to do", async () => {
+  const { asAdmin, asSales, salesId, memberId, client } = await setupVisits();
+  const hotel = await client("HOTEL", HERE);
+  await asAdmin.mutation(api.routes.create, {
+    driverId: salesId,
+    stops: [{ clientId: hotel }],
+    returnToBase: false,
+  });
+  expect(await asSales.query(api.routes.listMine, {})).toHaveLength(1);
+
+  // The salesperson becomes a driver: a route of visits is no longer theirs.
+  const member = await memberId(SALES_EMAIL);
+  await asAdmin.mutation(api.members.setRole, { memberId: member, role: "driver" });
+  expect(await asSales.query(api.routes.listMine, {})).toEqual([]);
+  // The office still has it, as what it was made for.
+  expect(await asAdmin.query(api.routes.listAdmin, {})).toMatchObject([
+    { kind: "visits", driverName: "Vendedora Uno" },
+  ]);
+
+  await asAdmin.mutation(api.members.setRole, { memberId: member, role: "sales" });
+  expect(await asSales.query(api.routes.listMine, {})).toHaveLength(1);
+});
+
+test("someone from the office who also delivers gets their route as a driver does", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  const { asAdmin, asOffice, asDriver, adminId, client, deliveryArgs } = await setup();
+  const hotel = await client("HOTEL", HERE);
+  await asAdmin.mutation(api.routes.create, {
+    driverId: adminId,
+    stops: [{ clientId: hotel }],
+    returnToBase: false,
+  });
+  const mine = () => asAdmin.query(api.routes.listMine, {});
+
+  expect(await mine()).toMatchObject([
+    { kind: "deliveries", driverName: "Oficina", stops: [{ clientName: "HOTEL", done: false }] },
+  ]);
+  // It is theirs alone: not the rest of the office's, nor the drivers'.
+  expect(await asOffice.query(api.routes.listMine, {})).toEqual([]);
+  expect(await asDriver.query(api.routes.listMine, {})).toEqual([]);
+
+  vi.setSystemTime(Date.now() + HOUR_MS);
+  await asAdmin.mutation(
+    api.deliveries.create,
+    await deliveryArgs({ clientId: hotel, clientName: "", invoice: "F-1" }),
+  );
+  expect((await mine())[0].stops).toMatchObject([{ done: true, delivered: true }]);
 });

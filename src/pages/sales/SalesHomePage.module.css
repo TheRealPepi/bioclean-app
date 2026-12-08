@@ -1,5 +1,5 @@
 /* The visit they're on, at the top of the salesperson's home screen. The rest
-   of the screen uses the driver's home styles. */
+   of the screen uses the styles the phone apps share (components/FieldHome). */
 
 .visit {
   display: grid;

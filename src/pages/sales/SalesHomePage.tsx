@@ -2,10 +2,12 @@ import { useEffect, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { api } from "../../../convex/_generated/api";
 import { InstallBanner } from "../../components/InstallBanner";
-import { CheckIcon, PlusIcon, UploadIcon } from "../../components/Icons";
+import { ClientListInfo, WaitingItem, WaitingSection } from "../../components/FieldHome";
+import styles from "../../components/FieldHome.module.css";
+import { CheckIcon, PlusIcon } from "../../components/Icons";
 import { RouteCard } from "../../components/RouteCard";
-import { CenteredSpinner, Spinner } from "../../components/Spinner";
-import { VisitResultBadge, VisitStatusBadge } from "../../components/VisitResultBadge";
+import { CenteredSpinner } from "../../components/Spinner";
+import { VisitOutcomeBadge } from "../../components/VisitResultBadge";
 import { formatLongDate, formatShort, formatTime, isoDate } from "../../lib/dates";
 import { canArrive, hasDeparted, visitIsStale, type LocalVisit } from "../../lib/localVisit";
 import type { Me } from "../../lib/me";
@@ -18,10 +20,8 @@ import {
   formatAmount,
   formatDuration,
   VISIT_TYPE_LABEL,
-  visitStatus,
 } from "../../lib/visit";
 import { useVisitsOutbox } from "../../lib/VisitsOutboxProvider";
-import styles from "../driver/DriverHomePage.module.css";
 import own from "./SalesHomePage.module.css";
 
 type Toast = { text: string; long?: boolean };
@@ -127,7 +127,17 @@ export function SalesHomePage({ me, clientList }: { me: Me; clientList: VisitCli
       <div className={styles.greeting}>
         <h1>Hola, {me.name.split(" ")[0]}</h1>
         <p>{formatLongDate(now)}</p>
-        <ClientListInfo {...clientList} online={online} today={today} />
+        <ClientListInfo
+          count={clientList.clients?.length}
+          syncedAt={clientList.syncedAt}
+          online={online}
+          today={today}
+          describe={(count) =>
+            count === 1
+              ? "1 cliente disponible sin señal"
+              : `${count} clientes y prospectos disponibles sin señal`
+          }
+        />
       </div>
 
       <InstallBanner />
@@ -163,33 +173,23 @@ export function SalesHomePage({ me, clientList }: { me: Me; clientList: VisitCli
         />
       ))}
 
-      {waiting.length > 0 && (
-        <>
-          <div className={styles.sectionHeader}>
-            <h2 className={styles.sectionTitle}>Por subir · {waiting.length}</h2>
-            {online && (hasFailed || !outbox.uploadingId) && (
-              <button type="button" className="btn btn-ghost" onClick={outbox.syncNow}>
-                <UploadIcon size={18} /> {hasFailed ? "Reintentar" : "Subir ahora"}
-              </button>
-            )}
-          </div>
-          <p className={styles.waitingHint}>
-            {online
-              ? "Guardadas en el teléfono. Se están subiendo; deja la app abierta."
-              : "Guardadas en el teléfono. Se subirán solas cuando haya señal y abras la app."}
-          </p>
-          <ul className={styles.list}>
-            {waiting.map((visit) => (
-              <WaitingItem
-                key={visit.id}
-                visit={visit}
-                uploading={outbox.uploadingId === visit.id}
-                when={when(visit.arrivedAt)}
-              />
-            ))}
-          </ul>
-        </>
-      )}
+      <WaitingSection
+        count={waiting.length}
+        online={online}
+        uploading={outbox.uploadingId !== null}
+        hasFailed={hasFailed}
+        onSync={outbox.syncNow}
+      >
+        {waiting.map((visit) => (
+          <WaitingItem
+            key={visit.id}
+            title={visit.clientName || (visit.discardedAt !== undefined ? "Visita cancelada" : "Visita")}
+            detail={`${when(visit.arrivedAt)}${visit.type ? ` · ${VISIT_TYPE_LABEL[visit.type]}` : ""}`}
+            uploading={outbox.uploadingId === visit.id}
+            error={visit.error}
+          />
+        ))}
+      </WaitingSection>
 
       <h2 className={styles.sectionTitle}>Mis visitas</h2>
 
@@ -227,11 +227,7 @@ export function SalesHomePage({ me, clientList }: { me: Me; clientList: VisitCli
                     {v.orderAmount !== null && ` · ${formatAmount(v.orderAmount)}`}
                     {departureUnrecorded(v, now) && " · salida sin registrar"}
                   </span>
-                  {v.result && v.discardedAt === null ? (
-                    <VisitResultBadge result={v.result} />
-                  ) : (
-                    <VisitStatusBadge status={visitStatus(v, now)} />
-                  )}
+                  <VisitOutcomeBadge visit={v} now={now} />
                 </div>
               </Link>
             </li>
@@ -337,69 +333,5 @@ function ActiveVisit({
         </div>
       )}
     </section>
-  );
-}
-
-/** Lets the salesperson check, before leaving the signal area, that the list is on the phone. */
-function ClientListInfo({
-  clients,
-  syncedAt,
-  online,
-  today,
-}: VisitClientListState & { online: boolean; today: string }) {
-  if (clients === undefined) {
-    return online ? null : (
-      <p className={styles.clientsInfo}>
-        Abre la app con señal para descargar la lista de clientes.
-      </p>
-    );
-  }
-  const count =
-    clients.length === 1
-      ? "1 cliente disponible sin señal"
-      : `${clients.length} clientes y prospectos disponibles sin señal`;
-  const updated =
-    syncedAt === undefined
-      ? ""
-      : ` · actualizada ${isoDate(syncedAt) === today ? `hoy ${formatTime(syncedAt)}` : formatShort(syncedAt)}`;
-  return (
-    <p className={styles.clientsInfo}>
-      {count}
-      {updated}
-    </p>
-  );
-}
-
-function WaitingItem({
-  visit,
-  uploading,
-  when,
-}: {
-  visit: LocalVisit;
-  uploading: boolean;
-  when: string;
-}) {
-  return (
-    <li className={`card ${styles.item} ${visit.error ? styles.itemFailed : ""}`}>
-      <strong>
-        {visit.clientName || (visit.discardedAt !== undefined ? "Visita cancelada" : "Visita")}
-      </strong>
-      <div className={styles.itemMeta}>
-        <span>
-          {when}
-          {visit.type && ` · ${VISIT_TYPE_LABEL[visit.type]}`}
-        </span>
-        {uploading ? (
-          <span className={`${styles.syncBadge} ${styles.syncUploading}`}>
-            <Spinner size={12} /> Subiendo…
-          </span>
-        ) : visit.error ? (
-          <span className={`${styles.syncBadge} ${styles.syncFailed}`}>No se pudo subir</span>
-        ) : (
-          <span className={styles.syncBadge}>Pendiente de subir</span>
-        )}
-      </div>
-      {visit.error && <p className={styles.itemError}>{visit.error}</p>}
-    </li>
   );
 }

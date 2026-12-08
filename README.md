@@ -150,7 +150,7 @@ Para los vendedores: quien visita clientes y prospectos para vender, no para ent
 Una visita tiene tres momentos en el teléfono del vendedor, en este orden: la llegada, la salida y el reporte. El reporte se llena después de salir y nunca cambia las horas: la visita dura de la llegada a la salida, tarde lo que tarde el reporte.
 
 - **Nueva visita** (botón de la pantalla de inicio, como *Nueva entrega*): la llegada, en tres pasos. Hasta tocar *Empezar visita* no se guarda nada; cerrar el asistente no deja rastro.
-  1. **Cliente o prospecto:** se elige de la lista o se escribe uno nuevo. El **tipo de visita** (prospecto nuevo, cliente actual, cliente inactivo) lo pone la app y el vendedor no lo cambia: un nombre nuevo o un prospecto es prospecto, y un cliente sin entregas en 90 días es inactivo.
+  1. **Cliente o prospecto:** se elige de la lista o se escribe uno nuevo. El **tipo de visita** (prospecto nuevo, cliente actual, cliente inactivo) lo pone la app y el vendedor no lo cambia: un nombre nuevo o un prospecto es prospecto, y un cliente sin entregas en 90 días es inactivo. Si el teléfono todavía no conoce al cliente (una parada de la ruta abierta antes de que baje la lista), el tipo lo pone el servidor al recibir la visita.
   2. **Ubicación:** el teléfono toma su ubicación (GPS) al entrar al paso y la muestra en el mapa; se puede actualizar. Sin ubicación no se puede registrar la llegada.
   3. **Empezar visita:** la hora de llegada es la del momento en que se toca. Si pasaron más de 5 minutos desde que se tomó la ubicación, se vuelve a tomar.
 - **Visita en curso** (pantalla de inicio): después de empezarla, el inicio muestra la visita con su cliente y la hora de llegada, el botón **Terminar visita** y el enlace **Cancelar visita**. Nada más.
@@ -175,7 +175,7 @@ Una visita tiene tres momentos en el teléfono del vendedor, en este orden: la l
 
 La pestaña **Clientes** lista a todos los clientes y prospectos de la empresa. Nadie los da de alta: aparecen cuando un chofer registra una entrega a un nombre nuevo o cuando un vendedor reporta una visita a un prospecto.
 
-- **Tipo:** lo pone la app. **Prospecto** es el que agregó un vendedor y aún no pide ni recibe nada; **Activo**, el cliente con una entrega en los últimos 90 días (o con un pedido por entregar); **Inactivo**, el que lleva más de 90 días sin entregas. Es la misma regla con la que la app pone el tipo de una visita. La lista se filtra por tipo y se busca por nombre o por contacto.
+- **Tipo:** lo pone la app. **Prospecto** es el que agregó un vendedor y aún no pide ni recibe nada; **Activo**, el cliente con una entrega en los últimos 90 días (o al que todavía no se le entrega nada: pidió en una visita, o la oficina lo marcó como cliente); **Inactivo**, el que lleva más de 90 días sin entregas. Es la misma regla con la que la app pone el tipo de una visita. La lista se filtra por tipo y se busca por nombre o por contacto.
 - **La página del cliente** (se abre tocando su fila) reúne todo lo suyo:
   - **Datos:** contacto, teléfono, dirección y notas, que escribe la oficina. Solo los ve la oficina.
   - **Ubicación:** la guardada, en el mapa. Se puede quitar (la siguiente entrega guarda una nueva) o fijar buscando la dirección o marcando el punto (necesita la llave de Google Maps, como las rutas).
@@ -328,6 +328,7 @@ convex/            Backend: esquema, funciones y reglas de acceso
   routes.ts        Rutas planeadas por la oficina
   visits.ts        Visitas de venta
   lib/visits.ts    Reglas de una visita (las mismas en el servidor y en el teléfono)
+  lib/clientStatus.ts  Activo, inactivo o prospecto: la regla del tipo de cliente
   lib/due.ts       Fecha límite de pago y qué aviso toca cada día
 src/
   pages/admin/     Entregas, Visitas, Rutas, Empleados, Clientes, Vehículos
@@ -335,6 +336,8 @@ src/
   pages/login/     Entrar, sin acceso y crear empresa
   components/RouteMap.tsx  Mapa de la ruta (Google Maps)
   components/RouteCard.tsx  "Tu ruta" en el teléfono del chofer y del vendedor
+  components/Field*.tsx, Wizard*.tsx  Lo que comparten las pantallas del chofer y del vendedor: marco, inicio y asistentes
+  components/Proof.tsx, CountChips.tsx  Mapa y fotos de un detalle; filtros con conteo de las listas
   lib/routeOrder.ts  Orden de las paradas de una ruta
   lib/geocode.ts   Búsqueda de direcciones (Google Places) para fijar la base
   lib/googleMaps.ts  Carga de Google Maps con la llave
@@ -345,9 +348,11 @@ src/
   lib/outbox.ts    Entregas guardadas en el teléfono esperando subirse
   lib/OutboxProvider.tsx  Sube esas entregas cuando hay señal
   lib/sync.ts      Lo que comparten las dos colas de subida (fotos, reintentos)
+  lib/useUploadQueue.ts  Cuándo corren las dos colas (al abrir, al volver la señal, cada medio minuto)
   pages/sales/     Inicio del vendedor (Nueva visita / Terminar visita), llegada y reporte de la visita
   pages/VisitPage.tsx      Detalle de visita (oficina y vendedor)
   lib/visitSteps.ts  Pasos de la llegada y del reporte de una visita, y qué pide cada uno
   lib/localVisit.ts  La visita en el teléfono: qué hace cada toque y qué falta subir
   lib/VisitsOutboxProvider.tsx  Guarda cada toque y sube las visitas cuando hay señal
+  lib/visitUpload.ts  En qué orden sube una visita: horas, fotos, reporte
 ```

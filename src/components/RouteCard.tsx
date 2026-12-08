@@ -1,23 +1,14 @@
 import { useState } from "react";
 import { routeKind } from "../../convex/lib/routes";
-import { normalizeKey } from "../../convex/lib/text";
+
 import { formatShort, formatTime, isoDate } from "../lib/dates";
 import { googleMapsNavUrl, googleMapsRouteUrls, MAPS_STOPS_PER_LINK } from "../lib/maps";
-import { ROUTE_KIND_COPY, type MyRoute } from "../lib/routes";
+import { ROUTE_KIND_COPY, stopState, type MyRoute, type RouteWaiting } from "../lib/routes";
 import { CheckIcon, ChevronDownIcon, ExternalIcon, PinIcon } from "./Icons";
 import styles from "./RouteCard.module.css";
 
 export type RouteStop = MyRoute["stops"][number];
-type StopState = "done" | "ongoing" | "queued" | "pending";
-
-/** A delivery or a visit the phone has and the server may not: who it was to, and when. */
-export type RouteWaiting = {
-  clientId?: string;
-  clientName: string;
-  at: number;
-  /** A visit they're still on. */
-  ongoing?: boolean;
-};
+export type { RouteWaiting };
 
 /**
  * The route the office planned for this driver or salesperson, as a checklist.
@@ -38,28 +29,19 @@ export function RouteCard({
   blocked?: string;
 }) {
   const [openId, setOpenId] = useState<string | null>(null);
-  // A route kept on the phone by a version from before visit routes has no
-  // `kind`, and its stops say `delivered` instead of `done`.
+  // A route kept on the phone by a version from before visit routes has no `kind`.
   const copy = ROUTE_KIND_COPY[routeKind(route)];
 
-  const stateOf = (stop: RouteStop): StopState => {
-    if (stop.done ?? stop.delivered) return "done";
-    const key = normalizeKey(stop.clientName);
-    const mine = waiting.filter(
-      (item) =>
-        item.at >= route.createdAt &&
-        (item.clientId === stop.clientId || normalizeKey(item.clientName) === key),
-    );
-    if (mine.length === 0) return "pending";
-    return mine.some((item) => item.ongoing) ? "ongoing" : "queued";
-  };
-  const stops = route.stops.map((stop) => ({ stop, state: stateOf(stop) }));
+  const stops = route.stops.map((stop) => ({
+    stop,
+    state: stopState(stop, route.createdAt, waiting),
+  }));
   const pending = stops.filter((s) => s.state === "pending").map((s) => s.stop);
   const done = stops.length - pending.length;
-  // The next stop is open unless the driver opened another pending one.
+  // The next stop is open unless they opened another pending one.
   const open = pending.find((s) => s.clientId === openId) ?? pending[0];
 
-  // Only what's left, so the link never sends the driver back to a finished stop.
+  // Only what's left, so the link never sends them back to a finished stop.
   const mapsUrl = googleMapsRouteUrls(
     pending.map((s) => s.location),
     route.returnToBase ? route.base : null,

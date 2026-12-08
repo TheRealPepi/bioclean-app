@@ -1,22 +1,17 @@
 import { useQuery } from "convex/react";
 import { useMemo } from "react";
-import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { api } from "../../../convex/_generated/api";
 import { normalizeKey } from "../../../convex/lib/text";
 import { ClientStatusBadge } from "../../components/ClientStatusBadge";
+import { CountChips } from "../../components/CountChips";
 import { CenteredSpinner } from "../../components/Spinner";
-import {
-  CLIENT_STATUS_META,
-  CLIENT_STATUSES,
-  clientStatus,
-  clientStatusStyle,
-  countClientStatuses,
-  isClientStatus,
-} from "../../lib/clientStatus";
+import { clientStatusChips, filterClients, isClientStatus } from "../../lib/clientStatus";
 import { formatDay, formatShort, isoDate, shiftDays } from "../../lib/dates";
+import { listLink } from "../../lib/listLink";
 import { NOTIFY_LABEL } from "../../lib/payment";
 import { useNow } from "../../lib/useNow";
-import base from "./DeliveriesPage.module.css";
+import { useParamUpdater } from "../../lib/useParamUpdater";
 import styles from "./ListPage.module.css";
 
 const days = (n: number) => (n === 1 ? "1 día" : `${n} días`);
@@ -31,7 +26,7 @@ const SHORTCUT_DAYS = 365;
 export function ClientsPage() {
   const navigate = useNavigate();
   const location = useLocation();
-  const [params, setParams] = useSearchParams();
+  const [params, update] = useParamUpdater();
   const clients = useQuery(api.clients.listAdmin);
   const lastVisits = useQuery(api.clients.lastVisits);
   // A client becomes inactive by the clock alone.
@@ -41,17 +36,6 @@ export function ClientsPage() {
   const statusParam = params.get("tipo");
   const selected = isClientStatus(statusParam) ? statusParam : null;
 
-  const update = (key: string, value: string | null) =>
-    setParams(
-      (prev) => {
-        const next = new URLSearchParams(prev);
-        if (value) next.set(key, value);
-        else next.delete(key);
-        return next;
-      },
-      { replace: true },
-    );
-
   const visitedAt = useMemo(
     () => new Map(lastVisits?.map((visit) => [visit.clientId, visit.lastVisitAt])),
     [lastVisits],
@@ -59,18 +43,14 @@ export function ClientsPage() {
 
   const { counts, rows } = useMemo(() => {
     const key = normalizeKey(search);
-    const matching = (clients ?? [])
-      .filter(
-        (c) =>
-          !key ||
-          normalizeKey(c.name).includes(key) ||
-          normalizeKey(c.contactName ?? "").includes(key),
-      )
-      .map((c) => ({ ...c, status: clientStatus(c, now) }));
-    return {
-      counts: countClientStatuses(matching.map((c) => c.status)),
-      rows: selected ? matching.filter((c) => c.status === selected) : matching,
-    };
+    return filterClients(clients ?? [], {
+      now,
+      selected,
+      matches: (c) =>
+        !key ||
+        normalizeKey(c.name).includes(key) ||
+        normalizeKey(c.contactName ?? "").includes(key),
+    });
   }, [clients, search, selected, now]);
 
   if (clients === undefined) return <CenteredSpinner />;
@@ -110,35 +90,15 @@ export function ClientsPage() {
         />
       </div>
 
-      <div
-        className={`${base.chips} ${styles.typeChips}`}
-        role="group"
-        aria-label="Filtrar por tipo de cliente"
-      >
-        <button
-          type="button"
-          className={`${base.chip} ${base.chipAll} ${selected === null ? base.chipActive : ""}`}
-          onClick={() => update("tipo", null)}
-          aria-pressed={selected === null}
-        >
-          <strong>{counts.all}</strong>
-          <span>Todos</span>
-        </button>
-        {CLIENT_STATUSES.map((status) => (
-          <button
-            key={status}
-            type="button"
-            className={`${base.chip} ${selected === status ? base.chipActive : ""}`}
-            style={clientStatusStyle(status)}
-            title={CLIENT_STATUS_META[status].help}
-            onClick={() => update("tipo", selected === status ? null : status)}
-            aria-pressed={selected === status}
-          >
-            <strong>{counts[status]}</strong>
-            <span>{CLIENT_STATUS_META[status].chip}</span>
-          </button>
-        ))}
-      </div>
+      <CountChips
+        className={styles.typeChips}
+        label="Filtrar por tipo de cliente"
+        allLabel="Todos"
+        total={counts.all}
+        options={clientStatusChips(counts)}
+        selected={selected}
+        onSelect={(status) => update("tipo", status)}
+      />
 
       <section className={`card ${styles.tableCard}`}>
         {rows.length === 0 ? (
@@ -215,7 +175,11 @@ export function ClientsPage() {
                         {client.lastDeliveryAt !== null ? (
                           <Link
                             className="btn btn-ghost"
-                            to={`/entregas?cliente=${client._id}&desde=${since(client.lastDeliveryAt)}&hasta=${today}`}
+                            to={listLink("entregas", {
+                              cliente: client._id,
+                              desde: since(client.lastDeliveryAt),
+                              hasta: today,
+                            })}
                             title="Ver sus entregas del último año"
                             onClick={(e) => e.stopPropagation()}
                           >
@@ -225,7 +189,11 @@ export function ClientsPage() {
                           lastVisitAt !== undefined && (
                             <Link
                               className="btn btn-ghost"
-                              to={`/visitas?cliente=${client._id}&desde=${since(lastVisitAt)}&hasta=${today}`}
+                              to={listLink("visitas", {
+                                cliente: client._id,
+                                desde: since(lastVisitAt),
+                                hasta: today,
+                              })}
                               title="Ver sus visitas del último año"
                               onClick={(e) => e.stopPropagation()}
                             >

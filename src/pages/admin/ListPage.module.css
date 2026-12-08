@@ -115,7 +115,7 @@
   font-weight: 400;
 }
 
-/* The chips are the deliveries' (DeliveriesPage.module.css); here they follow
+/* The chips are `CountChips` (components/CountChips.module.css); here they follow
    the heading, which already leaves the space above. Doubled to win over it
    whichever stylesheet loads last. */
 .typeChips.typeChips {

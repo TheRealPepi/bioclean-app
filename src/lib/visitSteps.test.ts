@@ -1,14 +1,10 @@
 import { expect, test } from "vitest";
-import { DAY_MS } from "../../convex/lib/dates";
-import { formatAmount, formatDuration, parseAmount, visitDurationLabel } from "./visit";
 import { emptyReport, type ReportDraft } from "./localVisit";
 import {
   CHECK_IN_STEPS,
   checkInStepProblem,
   confirmedCheckIn,
-  isVisitStepValid,
   LOCATION_FRESH_MS,
-  visitTypeFor,
   visitStepProblem,
   visitSteps,
   type CheckInDraft,
@@ -40,7 +36,7 @@ const checkIn = (changes: Partial<CheckInDraft> = {}): CheckInDraft => ({
 });
 
 const keys = (draft: Pick<ReportDraft, "result">) => visitSteps(draft).map((s) => s.key);
-const valid = (key: VisitStepKey, draft: ReportDraft) => isVisitStepValid(key, draft, CONTEXT);
+const valid = (key: VisitStepKey, draft: ReportDraft) => visitStepProblem(key, draft, CONTEXT) === null;
 
 test("checking in asks who they're visiting, then where they are, then to confirm", () => {
   expect(CHECK_IN_STEPS.map((s) => s.key)).toEqual(["client", "location", "confirm"]);
@@ -76,8 +72,16 @@ test("a confirmed check-in is what the visit keeps: the client, its type and the
     type: "cliente_actual",
     location: HERE,
   });
-  // A client that came without its type is one nothing is known of: a prospect.
+  // A new name is a prospect, whatever came with it.
   expect(confirmedCheckIn(checkIn({ type: undefined })).type).toBe("prospecto");
+  // A client of the list that came without its type (a route stop, before the
+  // list was on the phone) is not taken for a prospect: the server sets it.
+  const fromStop = checkIn({ clientId: "client1" as CheckInDraft["clientId"], type: undefined });
+  expect(confirmedCheckIn(fromStop)).toEqual({
+    clientId: "client1",
+    clientName: "HOTEL NUEVO",
+    location: HERE,
+  });
 });
 
 test("a visit that ended without interest has no next step to fill", () => {
@@ -126,47 +130,4 @@ test("the report can only be saved with every step done", () => {
   expect(visitStepProblem("finish", complete({ contact: noContact, result: undefined }), CONTEXT)).toContain(
     "nombre de la persona",
   );
-});
-
-test("the type of visit follows from what is known of the client", () => {
-  expect(visitTypeFor(undefined, NOW)).toBe("prospecto");
-  expect(visitTypeFor({ prospect: true, lastDeliveryAt: null }, NOW)).toBe("prospecto");
-  expect(visitTypeFor({ prospect: false, lastDeliveryAt: NOW - 10 * DAY_MS }, NOW)).toBe("cliente_actual");
-  expect(visitTypeFor({ prospect: false, lastDeliveryAt: NOW - 91 * DAY_MS }, NOW)).toBe(
-    "cliente_inactivo",
-  );
-  // It ordered in a visit and hasn't been delivered to yet.
-  expect(visitTypeFor({ prospect: false, lastDeliveryAt: null }, NOW)).toBe("cliente_actual");
-});
-
-test("durations and amounts read the way people say them", () => {
-  expect(formatDuration(20_000)).toBe("menos de 1 min");
-  expect(formatDuration(18 * 60_000 + 59_000)).toBe("18 min");
-  expect(formatDuration(65 * 60_000)).toBe("1 h 05 min");
-  expect(formatDuration(-5)).toBe("menos de 1 min");
-
-  expect(formatAmount(1800)).toBe("$1,800");
-  expect(formatAmount(1800.5)).toBe("$1,800.50");
-  expect(formatAmount(1234567.89)).toBe("$1,234,567.89");
-  expect(formatAmount(950)).toBe("$950");
-
-  expect(parseAmount("1800")).toBe(1800);
-  expect(parseAmount(" $ 1,800.50 ")).toBe(1800.5);
-  expect(parseAmount("1800.")).toBe(1800);
-  expect(parseAmount("")).toBeUndefined();
-  expect(parseAmount("mil")).toBeUndefined();
-  expect(parseAmount("1.234")).toBeUndefined();
-  expect(parseAmount("-5")).toBeUndefined();
-});
-
-test("a visit says how long it lasted, or why nobody can tell", () => {
-  const arrivedAt = NOW - 30 * 60_000;
-  expect(visitDurationLabel({ arrivedAt, leftAt: NOW - 5 * 60_000 }, NOW)).toBe("25 min");
-  expect(visitDurationLabel({ arrivedAt, leftAt: null }, NOW)).toBe("En visita");
-  expect(visitDurationLabel({ arrivedAt, departureMissed: true }, NOW)).toBe("Salida sin registrar");
-  // Open since yesterday: they left, and never said when.
-  expect(visitDurationLabel({ arrivedAt: NOW - DAY_MS }, NOW)).toBe("Salida sin registrar");
-  expect(visitDurationLabel({ arrivedAt, discardedAt: NOW }, NOW)).toBe("");
-  // A discarded visit they did leave still lasted what it lasted.
-  expect(visitDurationLabel({ arrivedAt, leftAt: NOW, discardedAt: NOW }, NOW)).toBe("30 min");
 });

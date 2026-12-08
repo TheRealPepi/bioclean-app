@@ -1,12 +1,12 @@
 // @vitest-environment edge-runtime
 import { expect, test } from "vitest";
 import { api, internal } from "./_generated/api";
-import type { Id } from "./_generated/dataModel";
 import {
   ADMIN_EMAIL,
   DRIVER_EMAIL,
   OFFICE_EMAIL,
   OTHER_DRIVER_EMAIL,
+  OTHER_SALES_EMAIL,
   OWNER_EMAIL,
   RIVAL_DRIVER_EMAIL,
   SALES_EMAIL,
@@ -14,22 +14,8 @@ import {
   setupVisits,
 } from "./test.setup";
 
-/** The usual setup plus a way to find a user of the first company by email. */
-async function setupMembers() {
-  const base = await setup();
-  const { t, asAdmin } = base;
-  const memberId = async (email: string) =>
-    (await asAdmin.query(api.members.list, {})).find((m) => m.email === email)!._id;
-  /** Someone signs in with Google for the first time. */
-  const signIn = async (name: string, email: string) => {
-    const id = await t.run(async (ctx) => await ctx.db.insert("users", { name, email }));
-    return t.withIdentity({ subject: `${id}|test` });
-  };
-  return { ...base, memberId, signIn };
-}
-
 test("an admin gives an email a role, and the person gets in when they sign in with it", async () => {
-  const { asAdmin, signIn } = await setupMembers();
+  const { asAdmin, signIn } = await setup();
 
   await expect(
     asAdmin.mutation(api.members.add, { email: "nuevo@example", role: "driver" }),
@@ -63,7 +49,7 @@ test("an admin gives an email a role, and the person gets in when they sign in w
 });
 
 test("an email is in one company only", async () => {
-  const { asAdmin, asRivalAdmin } = await setupMembers();
+  const { asAdmin, asRivalAdmin } = await setup();
   const add = (email: string) => asAdmin.mutation(api.members.add, { email, role: "office" });
 
   await expect(add(DRIVER_EMAIL.toUpperCase())).rejects.toThrow("ya es usuario de tu empresa");
@@ -78,7 +64,7 @@ test("an email is in one company only", async () => {
 });
 
 test("the owner can't be changed or removed, and nobody changes their own access", async () => {
-  const { t, companyId, asOwner, asAdmin, memberId } = await setupMembers();
+  const { t, companyId, asOwner, asAdmin, memberId } = await setup();
   const owner = await memberId(OWNER_EMAIL);
   const admin = await memberId(ADMIN_EMAIL);
   const office = await memberId(OFFICE_EMAIL);
@@ -121,7 +107,7 @@ test("the owner can't be changed or removed, and nobody changes their own access
 });
 
 test("only owners and admins manage users, and a new role applies on the next call", async () => {
-  const { asAdmin, asOffice, asDriver, memberId } = await setupMembers();
+  const { asAdmin, asOffice, asDriver, memberId } = await setup();
   const office = await memberId(OFFICE_EMAIL);
   const driver = await memberId(DRIVER_EMAIL);
 
@@ -147,7 +133,7 @@ test("only owners and admins manage users, and a new role applies on the next ca
 });
 
 test("a company's admin can't touch the users of another one", async () => {
-  const { asAdmin, asRivalAdmin, memberId } = await setupMembers();
+  const { asAdmin, asRivalAdmin, memberId } = await setup();
   const driver = await memberId(DRIVER_EMAIL);
 
   await expect(
@@ -164,7 +150,7 @@ test("a company's admin can't touch the users of another one", async () => {
 });
 
 test("the office's driver list is the company's drivers, plus anyone else who delivered", async () => {
-  const { asAdmin, asOffice, asDriver, asRivalDriver, deliveryArgs } = await setupMembers();
+  const { asAdmin, asOffice, asDriver, asRivalDriver, memberId, deliveryArgs } = await setup();
   const names = async (who: typeof asAdmin) =>
     (await who.query(api.users.listDrivers, {})).drivers.map((d) => [d.name, d.deliveryCount]);
 
@@ -185,8 +171,7 @@ test("the office's driver list is the company's drivers, plus anyone else who de
   await expect(asDriver.query(api.users.listDrivers, {})).rejects.toThrow("Solo el administrador");
 
   // A removed driver is no longer offered for routes; their deliveries stay.
-  const driver = (await asAdmin.query(api.members.list, {})).find((m) => m.email === DRIVER_EMAIL)!;
-  await asAdmin.mutation(api.members.remove, { memberId: driver._id as Id<"members"> });
+  await asAdmin.mutation(api.members.remove, { memberId: await memberId(DRIVER_EMAIL) });
   expect(await names(asAdmin)).toEqual([
     ["Auxiliar", 1],
     ["Chofer Dos", 0],
@@ -245,16 +230,14 @@ test("the employees list is the drivers and the salespeople, each counted by the
 });
 
 test("the employees list goes by the role someone has now, and names who hasn't signed in", async () => {
-  const { asAdmin, asDriver, asSales, deliveryArgs, visitArgs } = await setupVisits();
+  const { asAdmin, asDriver, asSales, memberId, deliveryArgs, visitArgs } = await setupVisits();
   const list = () => asAdmin.query(api.users.listEmployees, {});
-  const member = async (email: string) =>
-    (await asAdmin.query(api.members.list, {})).find((m) => m.email === email)!._id as Id<"members">;
 
   await asDriver.mutation(api.deliveries.create, await deliveryArgs({ invoice: "F-1" }));
   await asSales.mutation(api.visits.report, await visitArgs());
 
   // A driver who moves to sales starts from zero here: their deliveries stay in Entregas.
-  await asAdmin.mutation(api.members.setRole, { memberId: await member(DRIVER_EMAIL), role: "sales" });
+  await asAdmin.mutation(api.members.setRole, { memberId: await memberId(DRIVER_EMAIL), role: "sales" });
   expect((await list()).employees.find((e) => e.name === "Chofer Uno")).toMatchObject({
     role: "sales",
     type: "sales",
@@ -262,7 +245,7 @@ test("the employees list goes by the role someone has now, and names who hasn't 
     lastActivityAt: null,
   });
   // And a salesperson who moves to the office has no deliveries to be listed by.
-  await asAdmin.mutation(api.members.setRole, { memberId: await member(SALES_EMAIL), role: "office" });
+  await asAdmin.mutation(api.members.setRole, { memberId: await memberId(SALES_EMAIL), role: "office" });
   expect((await list()).employees.map((e) => e.name)).toEqual([
     "Chofer Dos",
     "Chofer Uno",
@@ -277,4 +260,61 @@ test("the employees list goes by the role someone has now, and names who hasn't 
     { email: "maneja@example.com", role: "driver" },
     { email: "vende@example.com", role: "sales" },
   ]);
+});
+
+test("an admin makes someone a salesperson, who then gets their own app", async () => {
+  const { asAdmin, asDriver, memberId, signIn, deliveryArgs } = await setup();
+  const members = async () => await asAdmin.query(api.members.list, {});
+  const driver = await memberId(DRIVER_EMAIL);
+
+  await asAdmin.mutation(api.members.add, { email: SALES_EMAIL, role: "sales" });
+  // Listed after the drivers, and pending until they sign in.
+  expect((await members()).map((m) => m.role)).toEqual(["owner", "admin", "office", "driver", "driver", "sales"]);
+
+  const asSales = await signIn("Vendedora", SALES_EMAIL);
+  expect(await asSales.query(api.users.me)).toMatchObject({
+    // App versions from before companies have no screen for them.
+    role: null,
+    memberRole: "sales",
+    can: ["visit"],
+  });
+
+  // A driver who becomes a salesperson is no longer offered with the drivers
+  // for routes, even having delivered, and can't register deliveries any more.
+  await asDriver.mutation(api.deliveries.create, await deliveryArgs());
+  await asAdmin.mutation(api.members.setRole, { memberId: driver, role: "sales" });
+  expect((await asAdmin.query(api.users.listDrivers, {})).drivers.map((d) => d.name)).toEqual(["Chofer Dos"]);
+  await expect(asDriver.mutation(api.deliveries.create, await deliveryArgs({ invoice: "F-2" }))).rejects.toThrow(
+    "no registra entregas",
+  );
+  expect(await asDriver.query(api.visits.listMine, {})).toEqual([]);
+
+  // And back.
+  await asAdmin.mutation(api.members.setRole, { memberId: driver, role: "driver" });
+  expect((await asAdmin.query(api.users.listDrivers, {})).drivers.map((d) => d.name)).toEqual([
+    "Chofer Dos",
+    "Chofer Uno",
+  ]);
+});
+
+test("only salespeople who have signed in can be given a route or filtered by", async () => {
+  const { asAdmin, asOffice, memberId, signIn } = await setupVisits();
+  const names = async () => (await asOffice.query(api.users.listSalespeople, {})).map((s) => s.name);
+  expect(await names()).toEqual(["Vendedor Dos", "Vendedora Uno"]);
+
+  // Authorized, but hasn't opened the app yet: there is nobody to name.
+  await asAdmin.mutation(api.members.add, { email: "nueva-vendedora@example.com", role: "sales" });
+  expect(await names()).toEqual(["Vendedor Dos", "Vendedora Uno"]);
+  expect((await asAdmin.query(api.users.listEmployees, {})).pending).toEqual([
+    { email: "nueva-vendedora@example.com", role: "sales" },
+  ]);
+
+  await signIn("Ana Vendedora", "nueva-vendedora@example.com");
+  expect(await names()).toEqual(["Ana Vendedora", "Vendedor Dos", "Vendedora Uno"]);
+
+  // Someone who stops being a salesperson is no longer offered; a driver never was.
+  await asAdmin.mutation(api.members.setRole, { memberId: await memberId(SALES_EMAIL), role: "driver" });
+  expect(await names()).toEqual(["Ana Vendedora", "Vendedor Dos"]);
+  await asAdmin.mutation(api.members.remove, { memberId: await memberId(OTHER_SALES_EMAIL) });
+  expect(await names()).toEqual(["Ana Vendedora"]);
 });

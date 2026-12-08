@@ -1,6 +1,7 @@
 import type { FunctionReturnType } from "convex/server";
 import type { api } from "../../convex/_generated/api";
-import type { RouteKind } from "../../convex/lib/routes";
+import { ROUTE_KINDS, type RouteKind } from "../../convex/lib/routes";
+import { normalizeKey } from "../../convex/lib/text";
 import { formatShort } from "./dates";
 import { googleMapsRouteUrls, MAPS_STOPS_PER_LINK } from "./maps";
 
@@ -38,6 +39,80 @@ export const ROUTE_KIND_COPY: Record<
     doneCount: (n) => (n === 1 ? "visitada" : "visitadas"),
   },
 };
+
+/** Someone a route can be for. */
+type Assignee = { _id: string; name: string };
+
+/**
+ * What "Nueva ruta" asks and offers about who the route is for. The type of
+ * route is only asked of a company with both drivers and salespeople
+ * (`bothKinds`): with one of them, it's theirs. Until the office picks it
+ * (`pickedKind`), it is that of whoever the route is already for. `people` is
+ * who a route of that kind can be for, and `chosen` whether the assignee is
+ * one of them. A salesperson's route is one of visits: the server decides it
+ * the same way, from their role.
+ */
+export function routeAssignment({
+  drivers,
+  salespeople,
+  pickedKind,
+  assigneeId,
+}: {
+  drivers: Assignee[];
+  salespeople: Assignee[];
+  pickedKind: RouteKind | null;
+  assigneeId: string;
+}): { bothKinds: boolean; kind: RouteKind | null; people: Assignee[]; chosen: boolean } {
+  const groups: Record<RouteKind, Assignee[]> = { deliveries: drivers, visits: salespeople };
+  // Visits first: nobody is in both lists, and this is how the server reads a role.
+  const has = (kind: RouteKind) => groups[kind].length > 0;
+  const kindOf = (id: string) =>
+    (["visits", "deliveries"] as const).find((kind) => groups[kind].some((p) => p._id === id)) ?? null;
+  const bothKinds = ROUTE_KINDS.every(has);
+  const kind = bothKinds
+    ? (pickedKind ?? kindOf(assigneeId))
+    : ((["visits", "deliveries"] as const).find(has) ?? null);
+  const people = kind ? groups[kind] : [];
+  return { bothKinds, kind, people, chosen: people.some((p) => p._id === assigneeId) };
+}
+
+/** Who the route is for right after its type is picked: an only one is chosen already, or else nobody. */
+export const onlyAssignee = (people: Assignee[]): string => (people.length === 1 ? people[0]._id : "");
+
+/** A delivery or a visit the phone has and the server may not: who it was to, and when. */
+export type RouteWaiting = {
+  clientId?: string;
+  clientName: string;
+  at: number;
+  /** A visit they're still on. */
+  ongoing?: boolean;
+};
+
+export type StopState = "done" | "ongoing" | "queued" | "pending";
+
+/**
+ * How far along a stop of the route on the phone is: "done" once the server
+ * has its delivery or visit; "queued" while that is still on the phone, or
+ * "ongoing" for a visit they're still on; "pending" otherwise. What is on the
+ * phone from before the route was made isn't of this route.
+ */
+export function stopState(
+  stop: { clientId: string; clientName: string; done?: boolean; delivered?: boolean },
+  routeCreatedAt: number,
+  waiting: RouteWaiting[],
+): StopState {
+  // A route kept on the phone by a version from before visit routes says
+  // `delivered` instead of `done`.
+  if (stop.done ?? stop.delivered) return "done";
+  const key = normalizeKey(stop.clientName);
+  const mine = waiting.filter(
+    (item) =>
+      item.at >= routeCreatedAt &&
+      (item.clientId === stop.clientId || normalizeKey(item.clientName) === key),
+  );
+  if (mine.length === 0) return "pending";
+  return mine.some((item) => item.ongoing) ? "ongoing" : "queued";
+}
 
 type Point = { lat: number; lng: number };
 type RouteShape = {
@@ -88,7 +163,7 @@ export function routeMessage(
 ): string {
   const urls = routeMapsUrls(route);
   const lines = [
-    `Ruta de ${route.kind === "visits" ? "visitas" : "entregas"} · ${route.driverName.split(" ")[0]}`,
+    `Ruta de ${ROUTE_KIND_COPY[route.kind].label.toLowerCase()} · ${route.driverName.split(" ")[0]}`,
     `${stopsLabel(route.stops.length)}${route.returnToBase && route.base ? " y regreso a la base" : ""}`,
     "",
     ...route.stops.map((stop, i) => `${i + 1}. ${stop.clientName}`),

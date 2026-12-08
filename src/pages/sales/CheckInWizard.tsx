@@ -1,23 +1,22 @@
 import { useEffect, useMemo, useState } from "react";
-import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
+import { Navigate, useLocation, useNavigate } from "react-router-dom";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { normalizeKey } from "../../../convex/lib/text";
 import { ClientCombobox } from "../../components/ClientCombobox";
-import { CloseIcon } from "../../components/Icons";
-import { FullScreenSpinner, Spinner } from "../../components/Spinner";
+import { FullScreenSpinner } from "../../components/Spinner";
+import { WizardFrame } from "../../components/WizardFrame";
 import { canArrive } from "../../lib/localVisit";
 import { useOnline } from "../../lib/useOnline";
 import { withPendingProspects, type VisitClientList } from "../../lib/useVisitClientList";
+import { visitTypeFor } from "../../lib/visit";
 import { useVisitsOutbox } from "../../lib/VisitsOutboxProvider";
 import {
   CHECK_IN_STEPS,
   checkInStepProblem,
   confirmedCheckIn,
-  visitTypeFor,
   type CheckInDraft,
   type CheckInStepKey,
 } from "../../lib/visitSteps";
-import frame from "../driver/NewDeliveryWizard.module.css";
 import { ArrivalLocationStep, ConfirmArrivalStep } from "./steps";
 import styles from "./steps.module.css";
 
@@ -49,7 +48,8 @@ export function CheckInWizard({ clients }: { clients: VisitClientList | undefine
   );
 
   // A client that came from a route stop has no type yet: it is set once the
-  // list knows them (right away, unless the list isn't on the phone yet).
+  // list knows them (right away, unless the list isn't on the phone yet; a
+  // visit started before that goes without it, and the server sets it).
   useEffect(() => {
     if (!draft.clientId || draft.type) return;
     const client = clientOptions?.find((c) => c._id === draft.clientId);
@@ -111,99 +111,52 @@ export function CheckInWizard({ clients }: { clients: VisitClientList | undefine
   }
 
   return (
-    <div className={frame.wizard}>
-      <header className={frame.header}>
-        <div className={frame.headerRow}>
-          <Link to="/" className={frame.close} aria-label="Cancelar (no se guarda nada)">
-            <CloseIcon size={22} />
-          </Link>
-          <div className={frame.headerText}>
-            <strong>Nueva visita</strong>
-            <span>
-              Paso {stepIndex + 1} de {CHECK_IN_STEPS.length}
-            </span>
-          </div>
-        </div>
-        <div className={frame.progress}>
-          <div style={{ width: `${((stepIndex + 1) / CHECK_IN_STEPS.length) * 100}%` }} />
-        </div>
-      </header>
-
-      <main className={frame.body}>
-        <h1 className={frame.title}>{step.title}</h1>
-        {step.hint && <p className={frame.hint}>{step.hint}</p>}
-
-        {step.key === "client" && (
-          <div className={styles.fields}>
-            <ClientCombobox
-              clients={clientOptions}
-              offline={!online}
-              newHint="Prospecto nuevo · se guardará en la lista de clientes"
-              value={{ clientId: draft.clientId, clientName: draft.clientName }}
-              onChange={(v) => {
-                const key = normalizeKey(v.clientName);
-                const client = clientOptions?.find((c) =>
-                  v.clientId ? c._id === v.clientId : normalizeKey(c.name) === key,
-                );
-                patch({
-                  clientId: v.clientId,
-                  clientName: v.clientName,
-                  // Not theirs to choose: it follows from what is known of the client.
-                  type: v.clientName ? visitTypeFor(client, Date.now()) : undefined,
-                });
-              }}
-            />
-          </div>
-        )}
-
-        {step.key === "location" && (
-          <ArrivalLocationStep
-            value={draft.location}
-            onChange={(location) => patch({ location, locatedAt: Date.now() })}
+    <WizardFrame
+      title="Nueva visita"
+      closeLabel="Cancelar (no se guarda nada)"
+      stepIndex={stepIndex}
+      stepCount={CHECK_IN_STEPS.length}
+      heading={step.title}
+      hint={step.hint}
+      error={error}
+      busy={busy}
+      saveLabel="Empezar visita"
+      onBack={stepIndex > 0 ? () => goTo(CHECK_IN_STEPS[stepIndex - 1].key) : undefined}
+      onNext={next}
+    >
+      {step.key === "client" && (
+        <div className={styles.fields}>
+          <ClientCombobox
+            clients={clientOptions}
+            offline={!online}
+            newHint="Prospecto nuevo · se guardará en la lista de clientes"
+            value={{ clientId: draft.clientId, clientName: draft.clientName }}
+            onChange={(v) => {
+              const key = normalizeKey(v.clientName);
+              const client = clientOptions?.find((c) =>
+                v.clientId ? c._id === v.clientId : normalizeKey(c.name) === key,
+              );
+              patch({
+                clientId: v.clientId,
+                clientName: v.clientName,
+                // Not theirs to choose: it follows from what is known of the client.
+                type: v.clientName ? visitTypeFor(client, Date.now()) : undefined,
+              });
+            }}
           />
-        )}
+        </div>
+      )}
 
-        {step.key === "confirm" && (
-          <ConfirmArrivalStep draft={draft} onEdit={goTo} />
-        )}
+      {step.key === "location" && (
+        <ArrivalLocationStep
+          value={draft.location}
+          onChange={(location) => patch({ location, locatedAt: Date.now() })}
+        />
+      )}
 
-        {error && (
-          <p className={frame.error} role="alert">
-            {error}
-          </p>
-        )}
-      </main>
-
-      <footer className={frame.footer}>
-        {stepIndex > 0 && (
-          <button
-            type="button"
-            className="btn btn-ghost btn-lg"
-            onClick={() => goTo(CHECK_IN_STEPS[stepIndex - 1].key)}
-            disabled={busy}
-          >
-            Atrás
-          </button>
-        )}
-        <button
-          type="button"
-          className={`btn btn-primary btn-lg ${frame.next}`}
-          onClick={next}
-          disabled={busy}
-        >
-          {isLast ? (
-            busy ? (
-              <>
-                <Spinner size={20} light /> Guardando…
-              </>
-            ) : (
-              "Empezar visita"
-            )
-          ) : (
-            "Siguiente"
-          )}
-        </button>
-      </footer>
-    </div>
+      {step.key === "confirm" && (
+        <ConfirmArrivalStep draft={draft} onEdit={goTo} />
+      )}
+    </WizardFrame>
   );
 }

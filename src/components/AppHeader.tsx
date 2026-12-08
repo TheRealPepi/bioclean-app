@@ -2,14 +2,13 @@ import { useAuthActions } from "@convex-dev/auth/react";
 import { NavLink } from "react-router-dom";
 import { APP_NAME } from "../lib/brand";
 import { ROLE_LABELS, type Me } from "../lib/me";
-import { useOutbox } from "../lib/OutboxProvider";
 import { useOnline } from "../lib/useOnline";
 import styles from "./AppHeader.module.css";
 
 type Tab = { to: string; label: string; end?: boolean };
 
 /** What is saved on the phone and not uploaded yet, e.g. 2 "visitas". */
-type Pending = { count: number; one: string; many: string };
+export type Pending = { count: number; one: string; many: string };
 
 export function AppHeader({
   me,
@@ -18,13 +17,11 @@ export function AppHeader({
 }: {
   me: Me;
   tabs?: Tab[];
-  /** Defaults to the driver's deliveries waiting to upload. */
+  /** For the phone apps; the office keeps nothing on the device. */
   pending?: Pending;
 }) {
   const { signOut } = useAuthActions();
   const online = useOnline();
-  const deliveries = useOutbox()?.items.length ?? 0;
-  const waiting = pending ?? { count: deliveries, one: "entrega", many: "entregas" };
 
   function handleSignOut() {
     // Signing out needs the server, and what is waiting on the phone only
@@ -34,9 +31,10 @@ export function AppHeader({
       return;
     }
     if (
-      waiting.count > 0 &&
+      pending &&
+      pending.count > 0 &&
       !confirm(
-        `Tienes ${waiting.count} ${waiting.count === 1 ? waiting.one : waiting.many} sin subir. Se quedarán en este teléfono y se subirán cuando vuelvas a entrar con tu cuenta. ¿Salir de todos modos?`,
+        `Tienes ${pending.count} ${pending.count === 1 ? pending.one : pending.many} sin subir. Se quedarán en este teléfono y se subirán cuando vuelvas a entrar con tu cuenta. ¿Salir de todos modos?`,
       )
     ) {
       return;

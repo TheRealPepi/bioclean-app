@@ -1,20 +1,18 @@
-import { ConvexError, v } from "convex/values";
+import { ConvexError, v, type ObjectType } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import { mutation, query, type MutationCtx } from "./_generated/server";
 import { findOrCreateClient } from "./clients";
-import { capabilitiesFor, displayName, getOwned, requireVisits } from "./lib/access";
+import { capabilitiesFor, displayName, getCompany, getOwned, requireVisits } from "./lib/access";
 import { isoDate } from "./lib/dates";
 import { visitRow, visitSummary } from "./lib/rows";
-import { cleanName, cleanPhone } from "./lib/text";
+import { cleanName, cleanPhone, cleanText } from "./lib/text";
 import {
-  cleanText,
   isVisitOpen,
   mergeVisitFacts,
   reportProblem,
   resultFields,
   timeAfterArrival,
-  type VisitFacts,
-  type VisitType,
+  visitTypeFor,
 } from "./lib/visits";
 import { locationObj, visitRejection, visitResult, visitType } from "./schema";
 
@@ -53,15 +51,11 @@ const factsArgs = {
   /** Who they said they were visiting when they arrived. */
   clientId: v.optional(v.id("clients")),
   clientName: v.optional(v.string()),
+  /** Missing when the phone didn't know the client yet: then it is set here. */
   type: v.optional(visitType),
 };
 
-type VisitArrival = VisitFacts & {
-  clientRequestId: string;
-  clientId?: Id<"clients">;
-  clientName?: string;
-  type?: VisitType;
-};
+type VisitArrival = ObjectType<typeof factsArgs>;
 
 /**
  * Who the salesperson said they were visiting, to keep with a visit that has
@@ -69,13 +63,21 @@ type VisitArrival = VisitFacts & {
  * made here: a visit they then discard must leave no prospect behind. The
  * report is what settles the client (`report`).
  */
-async function arrivalClient(ctx: MutationCtx, companyId: Id<"companies">, args: VisitArrival) {
+async function arrivalClient(
+  ctx: MutationCtx,
+  companyId: Id<"companies">,
+  args: VisitArrival,
+  arrivedAt: number,
+) {
   // A client that isn't this company's is treated like one that was deleted:
   // the visit keeps the name only.
   const client = await getOwned(ctx, companyId, args.clientId);
   const clientName = client?.name ?? cleanName(args.clientName ?? "");
   if (!clientName) return null;
-  return { clientId: client?._id, clientName, type: args.type };
+  // The phone says the type when it knows the client. From a route stop it may
+  // not yet (the list wasn't on it): then it is what the client was on arriving.
+  const type = args.type ?? (client ? visitTypeFor(client, arrivedAt) : undefined);
+  return { clientId: client?._id, clientName, type };
 }
 
 /**
@@ -110,15 +112,20 @@ async function upsertVisit(
     const unchanged = mergeVisitFacts(stored, { arrivedAt: stored.arrivedAt }, now);
     if (JSON.stringify(facts) !== JSON.stringify(unchanged)) await ctx.db.patch(stored._id, facts);
     // The first client they said stays, until the report settles it.
+    let type = stored.type;
     if (stored.clientName === undefined && stored.reportedAt === undefined) {
-      const client = await arrivalClient(ctx, companyId, args);
-      if (client) await ctx.db.patch(stored._id, client);
+      const client = await arrivalClient(ctx, companyId, args, stored.arrivedAt);
+      if (client) {
+        await ctx.db.patch(stored._id, client);
+        type = client.type;
+      }
     }
     return {
       _id: stored._id,
       arrivedAt: stored.arrivedAt,
       discardedAt: facts.discardedAt,
       reportedAt: stored.reportedAt,
+      type,
     };
   }
 
@@ -136,15 +143,22 @@ async function upsertVisit(
     if (isVisitOpen(visit)) await ctx.db.patch(visit._id, { departureMissed: true });
   }
 
+  const client = await arrivalClient(ctx, companyId, args, facts.arrivedAt);
   const _id = await ctx.db.insert("visits", {
     companyId,
     salespersonId: user._id,
     salespersonName: displayName(user),
     clientRequestId: args.clientRequestId,
     ...facts,
-    ...(await arrivalClient(ctx, companyId, args)),
+    ...client,
   });
-  return { _id, arrivedAt: facts.arrivedAt, discardedAt: facts.discardedAt, reportedAt: undefined };
+  return {
+    _id,
+    arrivedAt: facts.arrivedAt,
+    discardedAt: facts.discardedAt,
+    reportedAt: undefined,
+    type: client?.type,
+  };
 }
 
 /** They arrived, left ("Terminar visita"), missed the departure or discarded: the visit's clock moved on. */
@@ -166,9 +180,7 @@ export const report = mutation({
     ...factsArgs,
     /** When they saved the report on the phone. */
     reportedAt: v.number(),
-    clientId: v.optional(v.id("clients")),
     clientName: v.string(),
-    type: visitType,
     storefrontPhotoId: v.id("_storage"),
     cardPhotoId: v.optional(v.id("_storage")),
     contact: v.object({ name: v.string(), role: v.string(), whatsapp: v.string() }),
@@ -179,7 +191,7 @@ export const report = mutation({
     followUpOn: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
-    const { user, companyId, company } = await requireVisits(ctx, "visit");
+    const { user, companyId } = await requireVisits(ctx, "visit");
     // The phone sends the clock on its own first (`record`), so refusing the
     // report below never loses an arrival or a departure.
     const visit = await upsertVisit(ctx, user, companyId, args);
@@ -187,6 +199,7 @@ export const report = mutation({
     // discarded visit has nothing to report.
     if (visit.reportedAt !== undefined || visit.discardedAt !== undefined) return visit._id;
 
+    const company = await getCompany(ctx, companyId);
     const problem = reportProblem(
       { ...args, visitDay: isoDate(visit.arrivedAt, company.timeZone) },
       company.phoneCountryCode,
@@ -204,6 +217,10 @@ export const report = mutation({
     const selected = await getOwned(ctx, companyId, args.clientId);
     const client =
       selected ?? (await findOrCreateClient(ctx, companyId, args.clientName, { prospect: true }));
+    // As the phone said it or, from one that didn't know the client, as it was
+    // set on arriving. Worked out here only for a visit that never said who it
+    // was with until now, and before the order below changes what the client is.
+    const type = args.type ?? visit.type ?? visitTypeFor(client, visit.arrivedAt);
     // They ordered: the driver has to find them to deliver it.
     if (client.prospect && args.result === "pedido") {
       await ctx.db.patch(client._id, { prospect: undefined });
@@ -213,7 +230,7 @@ export const report = mutation({
       reportedAt: timeAfterArrival(args.reportedAt, visit.arrivedAt, Date.now()),
       clientId: client._id,
       clientName: client.name,
-      type: args.type,
+      type,
       storefrontPhotoId: args.storefrontPhotoId,
       cardPhotoId: args.cardPhotoId,
       contact: {

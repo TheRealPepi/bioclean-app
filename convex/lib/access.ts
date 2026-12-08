@@ -23,7 +23,7 @@ export type LegacyRole = "admin" | "driver";
 /**
  * - deliver: the phone app for registering deliveries is their home screen.
  * - visit: the phone app for registering sales visits is their home screen.
- * - office: the day-to-day work (deliveries, routes, clients, vehicles, payments).
+ * - office: the day-to-day work (deliveries, visits, routes, clients, vehicles, payments).
  * - manageUsers: add and remove members.
  * - manageCompany: change the company's settings.
  */
@@ -99,46 +99,36 @@ export async function requireUser(ctx: QueryCtx) {
   return { user, member, role: member.role, companyId: member.companyId };
 }
 
-async function requireCapability(ctx: QueryCtx, capability: Capability) {
+/** A member who can do any of `anyOf`; the others are told `refusal`. */
+async function requireAny(ctx: QueryCtx, anyOf: readonly Capability[], refusal: string) {
   const viewer = await requireUser(ctx);
-  if (!capabilitiesFor(viewer.role).includes(capability)) {
-    throw new ConvexError("Solo el administrador puede hacer esto.");
-  }
+  const can = capabilitiesFor(viewer.role);
+  if (!anyOf.some((capability) => can.includes(capability))) throw new ConvexError(refusal);
   return viewer;
 }
 
+const OFFICE_ONLY = "Solo el administrador puede hacer esto.";
+
 /** The day-to-day work of the office: owner, admin and office. */
-export const requireOffice = (ctx: QueryCtx) => requireCapability(ctx, "office");
+export const requireOffice = (ctx: QueryCtx) => requireAny(ctx, ["office"], OFFICE_ONLY);
 
 /** Users and company settings: owner and admin. */
 export const requireAdmin = (ctx: QueryCtx, capability: "manageUsers" | "manageCompany") =>
-  requireCapability(ctx, capability);
+  requireAny(ctx, [capability], OFFICE_ONLY);
 
 /**
  * Registering deliveries and what that needs (clients, vehicles): the drivers,
  * and the office, who sometimes deliver too.
  */
-export async function requireDelivery(ctx: QueryCtx) {
-  const viewer = await requireUser(ctx);
-  const can = capabilitiesFor(viewer.role);
-  if (!can.includes("deliver") && !can.includes("office")) {
-    throw new ConvexError("Tu usuario no registra entregas.");
-  }
-  return viewer;
-}
+export const requireDelivery = (ctx: QueryCtx) =>
+  requireAny(ctx, ["deliver", "office"], "Tu usuario no registra entregas.");
 
 /**
  * The sales visits, for a caller with any of `anyOf`: the salespeople register
  * them, the office reviews them.
  */
-export async function requireVisits(ctx: QueryCtx, ...anyOf: ("visit" | "office")[]) {
-  const viewer = await requireUser(ctx);
-  const can = capabilitiesFor(viewer.role);
-  if (!anyOf.some((capability) => can.includes(capability))) {
-    throw new ConvexError("Tu usuario no tiene acceso a las visitas.");
-  }
-  return { ...viewer, company: await getCompany(ctx, viewer.companyId) };
-}
+export const requireVisits = (ctx: QueryCtx, ...anyOf: ("visit" | "office")[]) =>
+  requireAny(ctx, anyOf, "Tu usuario no tiene acceso a las visitas.");
 
 /** The caller's company. It exists for as long as it has members. */
 export async function getCompany(ctx: QueryCtx, companyId: Id<"companies">) {

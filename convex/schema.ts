@@ -1,6 +1,12 @@
 import { authTables } from "@convex-dev/auth/server";
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
+import { ROUTE_KINDS } from "./lib/routes";
+import { VISIT_REJECTIONS, VISIT_RESULTS, VISIT_TYPES } from "./lib/visits";
+
+/** One of these strings. The lists are in `lib/`, with the rules the phone shares. */
+const oneOf = <T extends string>(values: readonly T[]) =>
+  v.union(...values.map((value) => v.literal(value)));
 
 export const deliveryStatus = v.union(
   v.literal("exitosa"),
@@ -78,11 +84,7 @@ export const memberRole = v.union(
 );
 
 /** Who the salesperson went to see. */
-export const visitType = v.union(
-  v.literal("prospecto"),
-  v.literal("cliente_actual"),
-  v.literal("cliente_inactivo"),
-);
+export const visitType = oneOf(VISIT_TYPES);
 
 /**
  * How a visit ended:
@@ -92,21 +94,10 @@ export const visitType = v.union(
  * - volver: visit again.
  * - no_interesado: not interested (with the reason).
  */
-export const visitResult = v.union(
-  v.literal("pedido"),
-  v.literal("cotizacion"),
-  v.literal("muestra"),
-  v.literal("volver"),
-  v.literal("no_interesado"),
-);
+export const visitResult = oneOf(VISIT_RESULTS);
 
 /** Why they weren't interested. */
-export const visitRejection = v.union(
-  v.literal("precio"),
-  v.literal("proveedor"),
-  v.literal("no_decide"),
-  v.literal("otro"),
-);
+export const visitRejection = oneOf(VISIT_REJECTIONS);
 
 /** Where a company delivers: address search stays inside `bounds`, maps open on `center`. */
 export const serviceArea = v.object({
@@ -192,7 +183,7 @@ export default defineSchema({
     driverName: v.string(),
     // What is done at each stop, from that person's role when the route was
     // saved. Absent on routes from before salespeople had them: deliveries.
-    kind: v.optional(v.union(v.literal("deliveries"), v.literal("visits"))),
+    kind: v.optional(oneOf(ROUTE_KINDS)),
     // In visit order.
     stops: v.array(routeStop),
     // The base when the route was created.
@@ -215,7 +206,8 @@ export default defineSchema({
     lastDeliveryAt: v.optional(v.number()),
     // Usual delivery location, shown to the driver to confirm or modify.
     location: v.optional(locationObj),
-    // Payment reminders (admin only: never returned to drivers, see `clients.list`).
+    // Payment reminders (office only: never returned to drivers nor to
+    // salespeople, see `clients.list` and `clients.listForVisits`).
     email: v.optional(v.string()),
     // Digits only, with country code and no "+": "529871234567".
     whatsapp: v.optional(v.string()),
@@ -373,7 +365,8 @@ export default defineSchema({
     clientName: v.optional(v.string()),
     type: v.optional(visitType),
     // When they saved the report on the phone. Everything below is the report:
-    // set together with this, and never changed afterwards.
+    // set together with this, and never changed afterwards. (Renaming or
+    // merging the client does rewrite `clientId` and `clientName` above.)
     reportedAt: v.optional(v.number()),
     // The storefront or its sign, taken with the camera during the visit.
     storefrontPhotoId: v.optional(v.id("_storage")),

@@ -16,16 +16,21 @@ export const userByEmail = (ctx: QueryCtx, email: string) =>
     .withIndex("email", (q) => q.eq("email", email))
     .first();
 
-const ROLE_ORDER: Role[] = ["owner", "admin", "office", "driver", "sales"];
+/** Every member of a company, signed in or not. */
+export const companyMembers = (ctx: QueryCtx, companyId: Id<"companies">) =>
+  ctx.db
+    .query("members")
+    .withIndex("by_company", (q) => q.eq("companyId", companyId))
+    .collect();
+
+/** The order the users list shows the roles in. A record, so a new role can't be left out. */
+const ROLE_RANK: Record<Role, number> = { owner: 0, admin: 1, office: 2, driver: 3, sales: 4 };
 
 export const list = query({
   args: {},
   handler: async (ctx) => {
     const { member: me, companyId } = await requireAdmin(ctx, "manageUsers");
-    const members = await ctx.db
-      .query("members")
-      .withIndex("by_company", (q) => q.eq("companyId", companyId))
-      .collect();
+    const members = await companyMembers(ctx, companyId);
     const rows = await Promise.all(
       members.map(async (member) => {
         const user = await userByEmail(ctx, member.email);
@@ -42,7 +47,7 @@ export const list = query({
     );
     return rows.sort(
       (a, b) =>
-        ROLE_ORDER.indexOf(a.role) - ROLE_ORDER.indexOf(b.role) ||
+        ROLE_RANK[a.role] - ROLE_RANK[b.role] ||
         a.email.localeCompare(b.email, "es"),
     );
   },

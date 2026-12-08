@@ -1,0 +1,105 @@
+/* Filters that count: one button per value with how many rows it has. */
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 16px 0;
+}
+
+.chip {
+  --status-fg: var(--green-900);
+  --status-bg: var(--green-50);
+  display: grid;
+  justify-items: start;
+  gap: 2px;
+  min-width: 96px;
+  padding: 10px 14px;
+  border: 2px solid transparent;
+  border-radius: 12px;
+  background: var(--status-bg);
+  color: var(--status-fg);
+  text-align: left;
+  transition: border-color 0.15s, transform 0.1s;
+}
+
+.chip strong {
+  font-size: 22px;
+  line-height: 1.1;
+  font-weight: 800;
+}
+
+.chip span {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.chip:hover {
+  border-color: color-mix(in srgb, var(--status-fg) 35%, transparent);
+}
+
+.chip:active {
+  transform: scale(0.98);
+}
+
+.chipAll {
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+.chipActive,
+.chipActive:hover {
+  border-color: var(--status-fg);
+}
+
+/* The small ones, for a filter inside a card (the clients of Nueva ruta). */
+.compactChips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.compactChip {
+  --status-fg: var(--text);
+  --status-bg: var(--surface-muted);
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background: var(--status-bg);
+  color: var(--status-fg);
+  font-size: 13px;
+  font-weight: 600;
+  transition: border-color 0.15s;
+}
+
+.compactChip strong {
+  font-weight: 800;
+}
+
+.compactChip:hover {
+  border-color: color-mix(in srgb, var(--status-fg) 35%, transparent);
+}
+
+.compactActive,
+.compactActive:hover {
+  border-color: var(--status-fg);
+}
+
+/* Phones: one row to swipe along, out to the edges of the page. */
+@media (max-width: 640px) {
+  .chips {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    margin-inline: -16px;
+    padding: 2px 16px;
+    scrollbar-width: none;
+  }
+
+  .chip {
+    flex-shrink: 0;
+  }
+}

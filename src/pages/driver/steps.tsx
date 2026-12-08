@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 import { distanceMeters, SAME_PLACE_METERS } from "../../../convex/lib/geo";
 import { cleanInvoice } from "../../../convex/lib/text";
 import { AlertIcon, CheckIcon, PinIcon, PlusIcon } from "../../components/Icons";
@@ -8,15 +8,14 @@ import { Spinner } from "../../components/Spinner";
 import { formatShort } from "../../lib/dates";
 import { MAX_GOODS_PHOTOS, type Draft, type DraftInvoice, type LatLng } from "../../lib/draft";
 import { getPosition } from "../../lib/geolocation";
-import { osmEmbedUrl } from "../../lib/maps";
 import { LOCATION_SOURCE_LABEL } from "../../lib/payment";
 import { STATUS_META } from "../../lib/status";
 import { needsFollowUpAnswer, type EarlierDelivery } from "../../lib/useEarlierDeliveries";
-import { useObjectUrl } from "../../lib/useObjectUrl";
 import { useOnline } from "../../lib/useOnline";
 import type { Vehicle } from "../../lib/useVehicleList";
 import type { StepKey } from "./NewDeliveryWizard";
-import styles from "./steps.module.css";
+import { MapPreview, ReviewRow, Thumb } from "../../components/WizardSteps";
+import styles from "../../components/WizardSteps.module.css";
 
 // ---------------------------------------------------------------- Vehículo
 
@@ -317,34 +316,6 @@ export function InvoicesStep({
 
 // ---------------------------------------------------------------- Ubicación
 
-export function MapPreview({ point, title }: { point: LatLng; title: string }) {
-  const online = useOnline();
-  return (
-    <>
-      {online ? (
-        <iframe className={styles.map} title={title} src={osmEmbedUrl(point)} />
-      ) : (
-        <div className={`${styles.map} ${styles.mapOffline}`}>
-          <PinIcon size={28} />
-          <span>El mapa aparecerá cuando haya señal.</span>
-        </div>
-      )}
-      <div className={styles.locationInfo}>
-        <span>
-          {point.lat.toFixed(5)}, {point.lng.toFixed(5)}
-        </span>
-        {point.accuracy !== undefined && <span>Precisión ±{Math.round(point.accuracy)} m</span>}
-      </div>
-      {point.accuracy !== undefined && point.accuracy > 100 && (
-        <p className={styles.warning}>
-          <AlertIcon size={18} />
-          <span>La precisión es baja. Si puedes, sal al aire libre y actualiza.</span>
-        </p>
-      )}
-    </>
-  );
-}
-
 type LocationValue = Pick<Draft, "location" | "locationSource" | "driverPosition">;
 
 export function LocationStep({
@@ -487,41 +458,6 @@ export function LocationStep({
 }
 
 // ---------------------------------------------------------------- Revisión
-
-export function Thumb({ blob, label }: { blob: Blob | undefined; label: string }) {
-  const url = useObjectUrl(blob);
-  return (
-    <figure className={styles.thumb}>
-      {url ? <img src={url} alt={label} /> : <div />}
-      <figcaption>{label}</figcaption>
-    </figure>
-  );
-}
-
-export function ReviewRow({
-  label,
-  onEdit,
-  children,
-}: {
-  label: string;
-  /** Left out for what can no longer be changed. */
-  onEdit?: () => void;
-  children: ReactNode;
-}) {
-  return (
-    <div className={styles.reviewRow}>
-      <div className={styles.reviewLabel}>
-        <span>{label}</span>
-        {onEdit && (
-          <button type="button" onClick={onEdit}>
-            Editar
-          </button>
-        )}
-      </div>
-      <div className={styles.reviewValue}>{children}</div>
-    </div>
-  );
-}
 
 export function ReviewStep({
   draft,

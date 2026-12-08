@@ -2,12 +2,30 @@
 // phone can't be edited once it is waiting to upload, so the phone checks it
 // with these same rules before saving: the server must never surprise it.
 
+import { clientStatus, type ClientStanding, type ClientStatus } from "./clientStatus";
 import { isIsoDate } from "./dates";
 import { isValidPoint, type Point } from "./geo";
-import { cleanPhone, isPhone } from "./text";
+import { cleanPhone, cleanText, isPhone } from "./text";
 
 export const VISIT_TYPES = ["prospecto", "cliente_actual", "cliente_inactivo"] as const;
 export type VisitType = (typeof VISIT_TYPES)[number];
+
+const VISIT_TYPE_OF: Record<ClientStatus, VisitType> = {
+  prospecto: "prospecto",
+  activo: "cliente_actual",
+  inactivo: "cliente_inactivo",
+};
+
+/**
+ * The type of a visit to a client, as of `now`. The salesperson doesn't choose
+ * it: a new name or a prospect is a prospect, and a client is current unless
+ * its last delivery was long ago (`clientStatus`, the rule the office's list
+ * uses too). The phone works it out when it knows the client; the server does
+ * for a visit that came without one.
+ */
+export function visitTypeFor(client: ClientStanding | undefined, now: number): VisitType {
+  return client ? VISIT_TYPE_OF[clientStatus(client, now)] : "prospecto";
+}
 
 export const VISIT_RESULTS = ["pedido", "cotizacion", "muestra", "volver", "no_interesado"] as const;
 export type VisitResult = (typeof VISIT_RESULTS)[number];
@@ -18,15 +36,12 @@ export type VisitRejection = (typeof VISIT_REJECTIONS)[number];
 export const MAX_CONTACT_NAME = 80;
 export const MAX_CONTACT_ROLE = 60;
 export const MAX_NEXT_STEP = 200;
-export const MAX_ORDER_AMOUNT = 1_000_000_000;
+const MAX_ORDER_AMOUNT = 1_000_000_000;
 
-export type VisitContact = { name: string; role: string; whatsapp: string };
+type VisitContact = { name: string; role: string; whatsapp: string };
 
 /** A visit that ended in "no interesado" has nothing to follow up. */
 export const needsFollowUp = (result: VisitResult) => result !== "no_interesado";
-
-/** Trimmed, with single spaces. */
-export const cleanText = (text: string) => text.trim().replace(/\s+/g, " ");
 
 /** What is wrong with who they spoke with, or null. */
 export function contactProblem(contact: VisitContact, phoneCountryCode: string): string | null {
@@ -108,7 +123,7 @@ export function reportProblem(
 // ───── The clock: the arrival, "Terminar visita" and what the visit is meanwhile ─────
 
 /** A GPS fix, as the phone gives it. */
-export type VisitPoint = Point & { accuracy?: number };
+type VisitPoint = Point & { accuracy?: number };
 
 /**
  * When and where a visit started and ended, as told by the salesperson's taps.

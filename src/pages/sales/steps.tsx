@@ -5,6 +5,8 @@ import { PinIcon } from "../../components/Icons";
 import { PhotoCapture } from "../../components/PhotoCapture";
 import { Spinner } from "../../components/Spinner";
 import { VisitResultBadge } from "../../components/VisitResultBadge";
+import { MapPreview, ReviewRow, Thumb } from "../../components/WizardSteps";
+import shared from "../../components/WizardSteps.module.css";
 import { formatIsoLong, formatTime, isoDate, shiftDays } from "../../lib/dates";
 import type { LatLng } from "../../lib/draft";
 import { getPosition } from "../../lib/geolocation";
@@ -25,8 +27,6 @@ import {
   type VisitResult,
 } from "../../lib/visit";
 import type { CheckInDraft, CheckInStepKey, VisitStepKey } from "../../lib/visitSteps";
-import { MapPreview, ReviewRow, Thumb } from "../driver/steps";
-import shared from "../driver/steps.module.css";
 import styles from "./steps.module.css";
 
 type Option<T extends string> = { value: T; label: string };
@@ -393,27 +393,17 @@ export function FinishStep({
   const amount = parseAmount(draft.orderAmount);
   return (
     <div className={`card ${shared.review}`}>
-      <div className={shared.reviewRow}>
-        <div className={shared.reviewLabel}>
-          <span>Llegada</span>
-        </div>
-        <div className={shared.reviewValue}>{formatTime(arrivedAt)}</div>
-      </div>
-      <div className={shared.reviewRow}>
-        <div className={shared.reviewLabel}>
-          <span>Salida</span>
-        </div>
-        <div className={shared.reviewValue}>
-          {leftAt !== undefined ? (
-            <>
-              {formatTime(leftAt)}
-              <span className={shared.muted}>duró {formatDuration(leftAt - arrivedAt)}</span>
-            </>
-          ) : (
-            "Sin registrar"
-          )}
-        </div>
-      </div>
+      <ReviewRow label="Llegada">{formatTime(arrivedAt)}</ReviewRow>
+      <ReviewRow label="Salida">
+        {leftAt !== undefined ? (
+          <>
+            {formatTime(leftAt)}
+            <span className={shared.muted}>duró {formatDuration(leftAt - arrivedAt)}</span>
+          </>
+        ) : (
+          "Sin registrar"
+        )}
+      </ReviewRow>
       <ReviewRow label="Cliente">
         <strong>{client.clientName}</strong>
         {!client.clientId && <span className={shared.newTag}>Nuevo</span>}

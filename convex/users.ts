@@ -11,7 +11,9 @@ import {
   requireVisits,
   type Role,
 } from "./lib/access";
-import { userByEmail } from "./members";
+import { deliveredAt } from "./lib/rows";
+import { byName } from "./lib/text";
+import { companyMembers, userByEmail } from "./members";
 
 /** How many deliveries someone has registered in the company, and when the last one was. */
 async function deliveryStats(ctx: QueryCtx, companyId: Id<"companies">, userId: Id<"users">) {
@@ -21,10 +23,10 @@ async function deliveryStats(ctx: QueryCtx, companyId: Id<"companies">, userId: 
     .order("desc")
     .collect();
   const last = deliveries[0];
-  return { count: deliveries.length, lastAt: last ? (last.deliveredAt ?? last._creationTime) : null };
+  return { count: deliveries.length, lastAt: last ? deliveredAt(last) : null };
 }
 
-/** The same for a salesperson's visits. One they cancelled doesn't count. */
+/** The same for a salesperson's visits. One they discarded doesn't count. */
 async function visitStats(ctx: QueryCtx, companyId: Id<"companies">, userId: Id<"users">) {
   const visits = (
     await ctx.db
@@ -82,10 +84,7 @@ export const listDrivers = query({
   args: {},
   handler: async (ctx) => {
     const { companyId } = await requireOffice(ctx);
-    const members = await ctx.db
-      .query("members")
-      .withIndex("by_company", (q) => q.eq("companyId", companyId))
-      .collect();
+    const members = await companyMembers(ctx, companyId);
 
     const drivers = [];
     const pendingEmails = [];
@@ -109,7 +108,7 @@ export const listDrivers = query({
         lastDeliveryAt: lastAt,
       });
     }
-    drivers.sort((a, b) => a.name.localeCompare(b.name, "es"));
+    drivers.sort(byName);
     pendingEmails.sort();
 
     return { drivers, pendingEmails };
@@ -127,10 +126,7 @@ export const listEmployees = query({
   args: {},
   handler: async (ctx) => {
     const { companyId } = await requireOffice(ctx);
-    const members = await ctx.db
-      .query("members")
-      .withIndex("by_company", (q) => q.eq("companyId", companyId))
-      .collect();
+    const members = await companyMembers(ctx, companyId);
 
     const employees = [];
     const pending: { email: string; role: "driver" | "sales" }[] = [];
@@ -158,7 +154,7 @@ export const listEmployees = query({
         lastActivityAt: stats.lastAt,
       });
     }
-    employees.sort((a, b) => a.name.localeCompare(b.name, "es"));
+    employees.sort(byName);
     pending.sort((a, b) => a.email.localeCompare(b.email));
 
     return { employees, pending };
@@ -173,16 +169,13 @@ export const listSalespeople = query({
   args: {},
   handler: async (ctx) => {
     const { companyId } = await requireVisits(ctx, "office");
-    const members = await ctx.db
-      .query("members")
-      .withIndex("by_company", (q) => q.eq("companyId", companyId))
-      .collect();
+    const members = await companyMembers(ctx, companyId);
     const salespeople = [];
     for (const member of members) {
       if (member.role !== "sales") continue;
       const user = await userByEmail(ctx, member.email);
       if (user) salespeople.push({ _id: user._id, name: displayName(user) });
     }
-    return salespeople.sort((a, b) => a.name.localeCompare(b.name, "es"));
+    return salespeople.sort(byName);
   },
 });

@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import type { Id } from "../../../convex/_generated/dataModel";
-import { cleanName, normalizeKey } from "../../../convex/lib/text";
 import { ClientCombobox } from "../../components/ClientCombobox";
 import { CloseIcon } from "../../components/Icons";
 import { PaymentSelect } from "../../components/PaymentSelect";
@@ -19,7 +18,8 @@ import type { Me } from "../../lib/me";
 import { readCache, writeCache } from "../../lib/offlineCache";
 import { PhotoReadError } from "../../lib/outbox";
 import { useOutbox } from "../../lib/OutboxProvider";
-import type { ClientList } from "../../lib/useClientList";
+import { STORAGE_ERROR } from "../../lib/sync";
+import { withPendingNames, type ClientList } from "../../lib/useClientList";
 import { useEarlierDeliveries } from "../../lib/useEarlierDeliveries";
 import { clientStepMissing } from "../../lib/signature";
 import { useOnline } from "../../lib/useOnline";
@@ -27,7 +27,7 @@ import type { Vehicle } from "../../lib/useVehicleList";
 import { isStepValid, STEPS, type StepKey } from "../../lib/wizardSteps";
 import { SignatureStep, type Attention } from "./SignatureStep";
 import { GoodsPhotosStep, InvoicesStep, LocationStep, ReviewStep, VehicleStep } from "./steps";
-import styles from "./NewDeliveryWizard.module.css";
+import styles from "../../components/WizardFrame.module.css";
 
 const lastVehicleKey = (userId: string) => `lastVehicle:${userId}`;
 
@@ -46,19 +46,10 @@ export function NewDeliveryWizard({
 
   // New clients typed in deliveries still waiting to upload, so the driver can
   // pick them again without signal. The server matches them by name on upload.
-  const clientOptions = useMemo(() => {
-    if (!clients) return undefined;
-    const known = new Set(clients.map((c) => normalizeKey(c.name)));
-    const pending: { name: string }[] = [];
-    for (const item of outbox.items) {
-      const key = normalizeKey(item.clientName);
-      if (item.clientId || !key || known.has(key)) continue;
-      known.add(key);
-      pending.push({ name: cleanName(item.clientName) });
-    }
-    if (pending.length === 0) return clients;
-    return [...clients, ...pending].sort((a, b) => a.name.localeCompare(b.name, "es"));
-  }, [clients, outbox.items]);
+  const clientOptions = useMemo(
+    () => withPendingNames(clients, outbox.items, (name) => ({ name })),
+    [clients, outbox.items],
+  );
 
   const [draft, setDraft] = useState<Draft | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -123,7 +114,7 @@ export function NewDeliveryWizard({
       setError(
         e instanceof PhotoReadError
           ? "No se pudo leer una de las fotos. Vuelve a tomar las fotos e inténtalo de nuevo."
-          : "No se pudo guardar en el teléfono. Revisa que tenga espacio libre e inténtalo de nuevo.",
+          : STORAGE_ERROR,
       );
       setSubmitting(false);
       return;

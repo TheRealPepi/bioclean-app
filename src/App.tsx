@@ -5,7 +5,7 @@ import { Navigate, Route, Routes } from "react-router-dom";
 import { api } from "../convex/_generated/api";
 import { CenteredSpinner, FullScreenSpinner } from "./components/Spinner";
 import { setTimeZone } from "./lib/dates";
-import { memberFrom, upgradeCachedMe, type Me } from "./lib/me";
+import { fieldApp, memberFrom, upgradeCachedMe, type Me } from "./lib/me";
 import { clearCache, readCache, writeCache } from "./lib/offlineCache";
 import { OutboxProvider } from "./lib/OutboxProvider";
 import { useClientList } from "./lib/useClientList";
@@ -71,7 +71,7 @@ export default function App() {
     // What the phone keeps is the view of one company of someone who works
     // away from the signal: anything else (no access any more, an office role,
     // another company) starts clean.
-    const inTheField = member?.can.some((c) => c === "deliver" || c === "visit") ?? false;
+    const inTheField = fieldApp(member) !== null;
     if (!inTheField || (stored && stored !== member?.company._id)) clearCache();
     if (inTheField) writeCache("me", result);
   }, [result]);
@@ -84,7 +84,7 @@ export default function App() {
       token !== null && cachedMe && tokenUserId(token) === cachedMe._id ? cachedMe : null;
     if (!offlineMe) return <FullScreenSpinner />;
     setTimeZone(offlineMe.company.timeZone);
-    return offlineMe.memberRole === "sales" ? (
+    return fieldApp(offlineMe) === "sales" ? (
       <SalesApp me={offlineMe} />
     ) : (
       <DriverApp me={offlineMe} />

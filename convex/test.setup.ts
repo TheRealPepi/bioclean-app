@@ -4,8 +4,8 @@
 import { convexTest } from "convex-test";
 import type { FunctionArgs } from "convex/server";
 import { vi } from "vitest";
-import type { api } from "./_generated/api";
-import type { Doc, Id } from "./_generated/dataModel";
+import { api } from "./_generated/api";
+import type { Doc, Id, TableNames } from "./_generated/dataModel";
 import { isoDate, shiftDays } from "./lib/dates";
 import schema from "./schema";
 
@@ -26,6 +26,9 @@ export const RIVAL_DRIVER_EMAIL = "chofer@rival.example";
 export const SALES_EMAIL = "vendedora@example.com";
 export const OTHER_SALES_EMAIL = "vendedor2@example.com";
 export const RIVAL_SALES_EMAIL = "vendedor@rival.example";
+
+/** Every date: for a list that is asked for by dates. */
+export const ANY_TIME = { from: 0, to: Number.MAX_SAFE_INTEGER };
 
 /** A point in Cozumel, and one about 1 km north of it. */
 export const HERE = { lat: 20.5, lng: -86.95 };
@@ -72,6 +75,44 @@ export async function setup() {
   // Convex Auth puts "<userId>|<sessionId>" in the token's subject.
   const as = (id: Id<"users">) => t.withIdentity({ subject: `${id}|test` });
 
+  /** Someone signs in with Google for the first time, in no company unless their email was given a role. */
+  const signIn = async (name: string, email: string) => as(await person(name, email));
+
+  /** A document as it is stored. */
+  const row = <Table extends TableNames>(id: Id<Table>) =>
+    t.run(async (ctx) => (await ctx.db.get(id))!) as Promise<Doc<Table>>;
+
+  /** A user of the first company by their email, as the users page handles them. */
+  const memberId = async (email: string) =>
+    (
+      await t.run(
+        async (ctx) =>
+          await ctx.db
+            .query("members")
+            .withIndex("by_company", (q) => q.eq("companyId", companyId))
+            .collect(),
+      )
+    ).find((m) => m.email === email)!._id;
+
+  /** A client of the first company that nobody delivered to yet, with or without a saved location. */
+  const client = (name: string, location?: typeof HERE) =>
+    t.run(
+      async (ctx) =>
+        await ctx.db.insert("clients", {
+          companyId,
+          name,
+          normalizedName: name,
+          deliveryCount: 0,
+          location,
+        }),
+    );
+  /** The client a delivery or a visit made, by its name as it is stored (in capitals). */
+  const clientNamed = async (name: string) =>
+    (await t.run(async (ctx) => await ctx.db.query("clients").collect())).find((c) => c.name === name)!;
+  /** The names in the list the first driver picks from. */
+  const driverSees = async () =>
+    (await as(driverId).query(api.clients.list, {})).map((c) => c.name);
+
   /** A stored file, standing in for a photo taken on the phone. */
   const photo = () => t.run(async (ctx) => await ctx.storage.store(new Blob(["foto"])));
 
@@ -107,6 +148,13 @@ export async function setup() {
     asRivalDriver: as(rivalDriverId),
     asCreator: as(creatorId),
     asOutsider: as(outsiderId),
+    as,
+    signIn,
+    row,
+    memberId,
+    client,
+    clientNamed,
+    driverSees,
     photo,
     deliveryArgs,
   };
@@ -141,13 +189,13 @@ type VisitClockArgs = FunctionArgs<typeof api.visits.record>;
  */
 export async function setupVisits() {
   const base = await setup();
-  const { t, companyId, otherCompanyId, photo } = base;
+  const { t, companyId, otherCompanyId, photo, as } = base;
   const salesperson = async (name: string, email: string, company: Id<"companies">) => {
     const id = await t.run(async (ctx) => {
       await ctx.db.insert("members", { companyId: company, role: "sales", email });
       return await ctx.db.insert("users", { name, email });
     });
-    return { id, as: t.withIdentity({ subject: `${id}|test` }) };
+    return { id, as: as(id) };
   };
   const sales = await salesperson("Vendedora Uno", SALES_EMAIL, companyId);
   const otherSales = await salesperson("Vendedor Dos", OTHER_SALES_EMAIL, companyId);
