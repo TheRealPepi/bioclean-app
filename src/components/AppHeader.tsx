@@ -4,6 +4,7 @@ import { APP_NAME } from "../lib/brand";
 import { ROLE_LABELS, type Me } from "../lib/me";
 import { useOnline } from "../lib/useOnline";
 import styles from "./AppHeader.module.css";
+import { CompanyLogo } from "./CompanyLogo";
 
 type Tab = { to: string; label: string; end?: boolean };
 
@@ -22,6 +23,8 @@ export function AppHeader({
 }) {
   const { signOut } = useAuthActions();
   const online = useOnline();
+  // Missing altogether in a profile a phone stored before companies had logos.
+  const logo = me.company.logo ?? null;
 
   function handleSignOut() {
     // Signing out needs the server, and what is waiting on the phone only
@@ -46,10 +49,13 @@ export function AppHeader({
     <header className={styles.header}>
       <div className={styles.inner}>
         <div className={styles.top}>
-          <div>
-            <div className={styles.brand}>{me.company.name || APP_NAME}</div>
-            <div className={styles.user}>
-              {me.name.split(" ")[0]} · {ROLE_LABELS[me.memberRole]}
+          <div className={styles.identity}>
+            {logo && <CompanyLogo logo={logo} />}
+            <div className={styles.names}>
+              <div className={styles.brand}>{me.company.name || APP_NAME}</div>
+              <div className={styles.user}>
+                {me.name.split(" ")[0]} · {ROLE_LABELS[me.memberRole]}
+              </div>
             </div>
           </div>
           <button type="button" className={styles.signOut} onClick={handleSignOut}>

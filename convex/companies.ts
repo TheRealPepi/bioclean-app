@@ -4,6 +4,7 @@ import { internalMutation, internalQuery, mutation, query, type QueryCtx } from 
 import { canCreateCompany, getCompany, getViewer, requireAdmin } from "./lib/access";
 import { canonicalTimeZone, isIsoDate } from "./lib/dates";
 import { isValidPoint } from "./lib/geo";
+import { LOGO_MAX_BYTES, LOGO_MAX_HEIGHT, LOGO_TYPES, logoProblem } from "./lib/logo";
 import {
   addressOf,
   cleanSenderName,
@@ -83,6 +84,14 @@ const secretsOf = (ctx: QueryCtx, company: Doc<"companies">) =>
     .withIndex("by_company", (q) => q.eq("companyId", company._id))
     .first();
 
+/** The company's logo as the app draws it, or null if it has none. */
+export async function logoOf(ctx: QueryCtx, company: Doc<"companies">) {
+  if (!company.logo) return null;
+  const { storageId, width, height } = company.logo;
+  const url = await ctx.storage.getUrl(storageId);
+  return url === null ? null : { url, width, height };
+}
+
 /** Everything the settings pages show. The WhatsApp token never leaves the server. */
 export const get = query({
   args: {},
@@ -97,6 +106,7 @@ export const get = query({
       timeZone: company.timeZone,
       phoneCountryCode: company.phoneCountryCode,
       tagline: company.tagline ?? "",
+      logo: await logoOf(ctx, company),
       serviceArea: company.serviceArea ?? null,
       reminders: {
         startDate: reminders.startDate ?? "",
@@ -155,6 +165,65 @@ export const update = mutation({
       ...companyFields(args),
       ...(area === undefined ? {} : { serviceArea: area ?? undefined }),
     });
+  },
+});
+
+/** Where the settings page uploads the logo it then gives to `setLogo`. */
+export const generateLogoUploadUrl = mutation({
+  args: {},
+  handler: async (ctx) => {
+    await requireAdmin(ctx, "manageCompany");
+    return await ctx.storage.generateUploadUrl();
+  },
+});
+
+// How long after uploading a file it can still become the logo.
+const LOGO_UPLOAD_WINDOW_MS = 10 * 60_000;
+
+/**
+ * Makes a file just uploaded the company's logo, and deletes the one it
+ * replaces. The settings page already checked the image and shrank it
+ * (`src/lib/logo.ts`); `width` and `height` are the ones it measured.
+ */
+export const setLogo = mutation({
+  args: { storageId: v.id("_storage"), width: v.number(), height: v.number() },
+  handler: async (ctx, { storageId, width, height }) => {
+    const { companyId } = await requireAdmin(ctx, "manageCompany");
+    const company = await getCompany(ctx, companyId);
+    if (company.logo?.storageId === storageId) return;
+
+    const file = await ctx.db.system.get(storageId);
+    // Only a file uploaded for this: a logo's file is deleted when the logo
+    // changes, and that must never reach the photo of a delivery or a visit.
+    if (!file || file._creationTime < Date.now() - LOGO_UPLOAD_WINDOW_MS) {
+      throw new ConvexError("No se pudo subir el logo. Inténtalo de nuevo.");
+    }
+    if (!file.contentType || !LOGO_TYPES.includes(file.contentType)) {
+      throw new ConvexError("El logo debe ser una imagen PNG o JPG.");
+    }
+    if (file.size > LOGO_MAX_BYTES) {
+      throw new ConvexError("El archivo del logo es demasiado pesado.");
+    }
+    if (!Number.isInteger(width) || !Number.isInteger(height) || height > LOGO_MAX_HEIGHT) {
+      throw new ConvexError("El tamaño del logo no es válido.");
+    }
+    const problem = logoProblem({ width, height });
+    if (problem) throw new ConvexError(problem);
+
+    await ctx.db.patch(companyId, { logo: { storageId, width, height } });
+    if (company.logo) await ctx.storage.delete(company.logo.storageId);
+  },
+});
+
+/** Back to the header with only the company's name. */
+export const removeLogo = mutation({
+  args: {},
+  handler: async (ctx) => {
+    const { companyId } = await requireAdmin(ctx, "manageCompany");
+    const company = await getCompany(ctx, companyId);
+    if (!company.logo) return;
+    await ctx.db.patch(companyId, { logo: undefined });
+    await ctx.storage.delete(company.logo.storageId);
   },
 });
 

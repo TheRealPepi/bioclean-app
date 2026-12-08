@@ -1,7 +1,12 @@
 // @vitest-environment edge-runtime
-import { expect, test, vi } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
+import type { Id } from "./_generated/dataModel";
 import { ADMIN_EMAIL, HERE, setup } from "./test.setup";
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 const NEW_COMPANY = {
   name: "  Lavandería   del Sur ",
@@ -309,4 +314,76 @@ test("an admin can send themselves a sample email to check the sender", async ()
   await expect(asAdmin.action(api.reminders.testSender, {})).rejects.toThrow(
     "Resend respondió 403",
   );
+});
+
+test("a company's logo is set by who manages it and reaches everyone in it", async () => {
+  const { t, companyId, row, photo, asOwner, asAdmin, asOffice, asDriver, asRivalAdmin } = await setup();
+  /** A file as the settings page uploads it. */
+  const upload = (type = "image/png", bytes = 2000) =>
+    t.run(async (ctx) => await ctx.storage.store(new Blob([new Uint8Array(bytes)], { type })));
+  const exists = (storageId: Id<"_storage">) =>
+    t.run(async (ctx) => (await ctx.db.system.get(storageId)) !== null);
+  const urlOf = (storageId: Id<"_storage">) => t.run(async (ctx) => await ctx.storage.getUrl(storageId));
+  const headerLogo = async (as: typeof asAdmin) => (await as.query(api.users.me))?.company?.logo;
+  const SIZE = { width: 600, height: 200 };
+
+  expect(await headerLogo(asDriver)).toBeNull();
+  expect((await asAdmin.query(api.companies.get, {})).logo).toBeNull();
+
+  // Only the owner and the admins.
+  for (const as of [asOffice, asDriver]) {
+    await expect(as.mutation(api.companies.generateLogoUploadUrl, {})).rejects.toThrow("Solo el administrador");
+    await expect(
+      as.mutation(api.companies.setLogo, { storageId: await upload(), ...SIZE }),
+    ).rejects.toThrow("Solo el administrador");
+    await expect(as.mutation(api.companies.removeLogo, {})).rejects.toThrow("Solo el administrador");
+  }
+
+  // The same rules the settings page applied before uploading.
+  const set = async (size: { width: number; height: number }, type?: string, bytes?: number) =>
+    asAdmin.mutation(api.companies.setLogo, { storageId: await upload(type, bytes), ...size });
+  await expect(set({ width: 100, height: 100 })).rejects.toThrow("muy pequeño");
+  await expect(set({ width: 1000, height: 200 })).rejects.toThrow("demasiado alargado");
+  await expect(set({ width: 150, height: 240 })).rejects.toThrow("demasiado alto");
+  await expect(set({ width: 2000, height: 1000 })).rejects.toThrow("tamaño del logo no es válido");
+  await expect(set({ width: 600.5, height: 200 })).rejects.toThrow("tamaño del logo no es válido");
+  await expect(set(SIZE, "image/svg+xml")).rejects.toThrow("PNG o JPG");
+  await expect(set(SIZE, "image/png", 1024 * 1024 + 1)).rejects.toThrow("demasiado pesado");
+  expect((await row(companyId)).logo).toBeUndefined();
+
+  const first = await upload();
+  await asAdmin.mutation(api.companies.setLogo, { storageId: first, ...SIZE });
+  const logo = { url: await urlOf(first), ...SIZE };
+  expect(await headerLogo(asDriver)).toEqual(logo);
+  expect(await headerLogo(asOffice)).toEqual(logo);
+  expect((await asAdmin.query(api.companies.get, {})).logo).toEqual(logo);
+  // Saving the rest of the settings leaves it there.
+  await asAdmin.mutation(api.companies.update, SETTINGS);
+  expect(await headerLogo(asDriver)).toEqual(logo);
+  // Each company has its own.
+  expect(await headerLogo(asRivalAdmin)).toBeNull();
+
+  // A new one replaces it, and the old file is deleted.
+  const second = await upload("image/jpeg", 3000);
+  await asOwner.mutation(api.companies.setLogo, { storageId: second, width: 240, height: 240 });
+  expect(await urlOf(second)).not.toBe(logo.url);
+  expect(await headerLogo(asDriver)).toEqual({ url: await urlOf(second), width: 240, height: 240 });
+  expect(await exists(first)).toBe(false);
+
+  await asAdmin.mutation(api.companies.removeLogo, {});
+  expect(await headerLogo(asDriver)).toBeNull();
+  expect((await row(companyId)).logo).toBeUndefined();
+  expect(await exists(second)).toBe(false);
+  // Removing it twice is fine.
+  await asAdmin.mutation(api.companies.removeLogo, {});
+
+  // A file that wasn't uploaded just now (the photo of a delivery, say) can't
+  // become the logo: changing the logo would then delete it.
+  vi.useFakeTimers({ toFake: ["Date"] });
+  const proof = await photo();
+  vi.setSystemTime(Date.now() + 11 * 60_000);
+  await expect(
+    asAdmin.mutation(api.companies.setLogo, { storageId: proof, ...SIZE }),
+  ).rejects.toThrow("No se pudo subir el logo");
+  expect(await exists(proof)).toBe(true);
 });

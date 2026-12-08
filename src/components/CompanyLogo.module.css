@@ -1,0 +1,27 @@
+.plate {
+  display: flex;
+  flex: none;
+  align-items: center;
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: #fff;
+}
+
+/* The rules of `convex/lib/logo.ts` keep it between 24 and 128 px wide here. */
+.image {
+  width: auto;
+  height: 32px;
+  max-width: 144px;
+  object-fit: contain;
+}
+
+@media (max-width: 640px) {
+  .plate {
+    padding: 4px 6px;
+  }
+
+  .image {
+    height: 28px;
+    max-width: 120px;
+  }
+}

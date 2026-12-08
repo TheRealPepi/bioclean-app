@@ -11,6 +11,7 @@ import {
   requireVisits,
   type Role,
 } from "./lib/access";
+import { logoOf } from "./companies";
 import { deliveredAt } from "./lib/rows";
 import { byName } from "./lib/text";
 import { companyMembers, userByEmail } from "./members";
@@ -69,6 +70,7 @@ export const me = query({
         timeZone: company.timeZone,
         phoneCountryCode: company.phoneCountryCode,
         serviceArea: company.serviceArea ?? null,
+        logo: await logoOf(ctx, company),
       },
       canCreateCompany: member === null && canCreateCompany(user.email),
     };

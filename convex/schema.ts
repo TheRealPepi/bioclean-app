@@ -144,6 +144,11 @@ export default defineSchema({
     phoneCountryCode: v.string(),
     // Line under the company name in reminder emails.
     tagline: v.optional(v.string()),
+    // Shown in the app's header. The file is a PNG or a JPEG that passed the
+    // rules of `lib/logo.ts`, at the size given here (see `companies.setLogo`).
+    logo: v.optional(
+      v.object({ storageId: v.id("_storage"), width: v.number(), height: v.number() }),
+    ),
     // Where routes start (the warehouse).
     base: v.optional(locationObj),
     serviceArea: v.optional(serviceArea),

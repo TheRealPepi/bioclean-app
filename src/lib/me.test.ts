@@ -7,6 +7,7 @@ const COMPANY = {
   timeZone: "America/Cancun",
   phoneCountryCode: "52",
   serviceArea: null,
+  logo: null,
 };
 
 /** What `users.me` answers for a driver. */
@@ -61,6 +62,7 @@ test("a profile stored before companies existed still opens the driver's app", (
       timeZone: "America/Cancun",
       phoneCountryCode: "52",
       serviceArea: null,
+      logo: null,
     },
   });
   // The same profile from the version in between, stored before its company was set up.

@@ -75,6 +75,7 @@ export function upgradeCachedMe(cached: unknown): Me | null {
       timeZone: LEGACY_TIME_ZONE,
       phoneCountryCode: "52",
       serviceArea: null,
+      logo: null,
     },
   };
 }

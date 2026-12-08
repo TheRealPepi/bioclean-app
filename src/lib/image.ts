@@ -10,7 +10,8 @@ export const PHOTO_PRESETS: Record<PhotoKind, { maxSide: number; quality: number
   scene: { maxSide: 1280, quality: 0.6 },
 };
 
-async function decode(blob: Blob): Promise<CanvasImageSource & { width: number; height: number }> {
+/** The image in a file, turned the way its EXIF data says. Throws if it isn't one. */
+export async function decodeImage(blob: Blob): Promise<CanvasImageSource & { width: number; height: number }> {
   try {
     return await createImageBitmap(blob, { imageOrientation: "from-image" });
   } catch {
@@ -33,7 +34,7 @@ export async function compressImage(
   maxSide: number,
   quality: number,
 ): Promise<{ blob: Blob; width: number; height: number }> {
-  const source = await decode(blob);
+  const source = await decodeImage(blob);
   const scale = Math.min(1, maxSide / Math.max(source.width, source.height));
   const width = Math.round(source.width * scale);
   const height = Math.round(source.height * scale);

@@ -1,12 +1,15 @@
 import { useMutation, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { api } from "../../../../convex/_generated/api";
 import { boundsAround, sizeKm } from "../../../../convex/lib/geo";
+import { LOGO_MAX_RATIO, LOGO_MIN_SIDE } from "../../../../convex/lib/logo";
 import { AddressSearch } from "../../../components/AddressSearch";
+import { CompanyLogo } from "../../../components/CompanyLogo";
 import { CenteredSpinner } from "../../../components/Spinner";
 import { TimeZoneSelect } from "../../../components/TimeZoneSelect";
 import { errorMessage } from "../../../lib/errors";
+import { LOGO_ACCEPT, prepareLogo, uploadLogo } from "../../../lib/logo";
 import { googleMapsUrl } from "../../../lib/maps";
 import styles from "./Settings.module.css";
 
@@ -20,7 +23,108 @@ const DEFAULT_RADIUS = 25;
 export function CompanySettingsPage() {
   const company = useQuery(api.companies.get);
   if (company === undefined) return <CenteredSpinner />;
-  return <CompanyForm company={company} />;
+  return (
+    <div className={styles.stack}>
+      <LogoPanel company={company} />
+      <CompanyForm company={company} />
+    </div>
+  );
+}
+
+/** The logo is saved as soon as it is chosen, apart from the form below. */
+function LogoPanel({ company }: { company: Company }) {
+  const generateUploadUrl = useMutation(api.companies.generateLogoUploadUrl);
+  const setLogo = useMutation(api.companies.setLogo);
+  const removeLogo = useMutation(api.companies.removeLogo);
+  const input = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState<"uploading" | "removing" | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function upload(file: File) {
+    setBusy("uploading");
+    setError(null);
+    try {
+      const logo = await prepareLogo(file);
+      if ("problem" in logo) {
+        setError(logo.problem);
+        return;
+      }
+      const storageId = await uploadLogo(await generateUploadUrl(), logo.blob);
+      await setLogo({ storageId, width: logo.width, height: logo.height });
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function remove() {
+    setBusy("removing");
+    setError(null);
+    try {
+      await removeLogo();
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <section className={`card ${styles.panel}`}>
+      <h2>Logo</h2>
+      <p className={styles.hint}>
+        Aparece en el encabezado de la app, junto al nombre, para todos los usuarios de la empresa.
+        Se guarda al subirlo.
+      </p>
+      {company.logo ? (
+        <div className={styles.logoPreview} aria-label="Así se ve en el encabezado">
+          <CompanyLogo logo={company.logo} />
+          <span>{company.name}</span>
+        </div>
+      ) : (
+        <div className={styles.value}>Sin logo: el encabezado muestra solo el nombre.</div>
+      )}
+      <div className={styles.row}>
+        <input
+          ref={input}
+          type="file"
+          accept={LOGO_ACCEPT}
+          hidden
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            // So choosing the same file again (after fixing it) asks again.
+            e.target.value = "";
+            if (file) void upload(file);
+          }}
+        />
+        <button
+          type="button"
+          className="btn btn-soft"
+          disabled={busy !== null}
+          onClick={() => input.current?.click()}
+        >
+          {busy === "uploading" ? "Subiendo…" : company.logo ? "Cambiar logo" : "Subir logo"}
+        </button>
+        {company.logo && (
+          <button
+            type="button"
+            className="btn btn-ghost"
+            disabled={busy !== null}
+            onClick={() => void remove()}
+          >
+            {busy === "removing" ? "Quitando…" : "Quitar logo"}
+          </button>
+        )}
+      </div>
+      {error && <p className="error-text">{error}</p>}
+      <p className={styles.fieldHint}>
+        PNG, JPG o WebP. Cuadrado u horizontal (hasta {LOGO_MAX_RATIO} veces más ancho que alto) y
+        de al menos {LOGO_MIN_SIDE} px de ancho y de alto. Se muestra sobre un recuadro blanco: se
+        ve mejor con fondo transparente o blanco.
+      </p>
+    </section>
+  );
 }
 
 /** The form starts from what was saved when the page opened. */

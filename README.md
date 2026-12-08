@@ -267,7 +267,7 @@ Cada empresa usa su propia cuenta de WhatsApp Business. WhatsApp solo permite qu
 
   Cada persona tiene un solo rol: es chofer o vendedor, no ambos.
 
-- **Configuración → Empresa:** nombre (aparece en la app, en los PDF y en los recordatorios), lema, zona horaria (los días y las fechas límite de pago se cuentan en ella), clave de país de los teléfonos y zona de servicio (la búsqueda de direcciones al armar rutas se limita a ella).
+- **Configuración → Empresa:** logo (aparece en el encabezado de la app, junto al nombre; PNG, JPG o WebP, cuadrado u horizontal hasta 4 veces más ancho que alto, y de al menos 120 px de ancho y de alto), nombre (aparece en la app, en los PDF y en los recordatorios), lema, zona horaria (los días y las fechas límite de pago se cuentan en ella), clave de país de los teléfonos y zona de servicio (la búsqueda de direcciones al armar rutas se limita a ella).
 - **Para quien opera la instalación** (comandos internos, no están en la app):
 
   ```sh

@@ -18,6 +18,18 @@
   padding: 14px 0;
 }
 
+/* The logo (if the company has one), then its name over the user's. */
+.identity {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.names {
+  min-width: 0;
+}
+
 .brand {
   font-size: 18px;
   font-weight: 700;
@@ -30,7 +42,16 @@
   color: rgb(255 255 255 / 0.75);
 }
 
+/* Next to a wide logo on a narrow phone, a long name is cut instead of wrapping. */
+.brand,
+.user {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .signOut {
+  flex: none;
   padding: 8px 12px;
   border: 0;
   border-radius: 8px;
@@ -72,6 +93,10 @@
 @media (max-width: 640px) {
   .inner {
     padding: 0 16px;
+  }
+
+  .identity {
+    gap: 10px;
   }
 
   .brand {
