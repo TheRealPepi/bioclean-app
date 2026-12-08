@@ -1,4 +1,4 @@
-/* Shared by the Choferes, Clientes and Vehículos pages. */
+/* Shared by the Empleados, Clientes and Vehículos pages. */
 .page {
   max-width: var(--page-max);
   margin: 0 auto;
@@ -105,6 +105,21 @@
   background: var(--green-100);
   color: var(--green-900);
   font-weight: 700;
+}
+
+/* A second, quieter line under a person's name. */
+.sub {
+  display: block;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+/* The chips are the deliveries' (DeliveriesPage.module.css); here they follow
+   the heading, which already leaves the space above. Doubled to win over it
+   whichever stylesheet loads last. */
+.typeChips.typeChips {
+  margin-top: 0;
 }
 
 .clientLink {

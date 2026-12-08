@@ -9,7 +9,9 @@ import {
   OTHER_DRIVER_EMAIL,
   OWNER_EMAIL,
   RIVAL_DRIVER_EMAIL,
+  SALES_EMAIL,
   setup,
+  setupVisits,
 } from "./test.setup";
 
 /** The usual setup plus a way to find a user of the first company by email. */
@@ -190,4 +192,89 @@ test("the office's driver list is the company's drivers, plus anyone else who de
     ["Chofer Dos", 0],
   ]);
   expect(await asAdmin.query(api.deliveries.list, { from: 0, to: Number.MAX_SAFE_INTEGER })).toHaveLength(2);
+});
+
+test("the employees list is the drivers and the salespeople, each counted by their own work", async () => {
+  const base = await setupVisits();
+  const { asAdmin, asOffice, asDriver, asSales, asRivalDriver, asRivalSales } = base;
+  const { deliveryArgs, visitArgs, arrivalArgs } = base;
+  const rows = async (who: typeof asAdmin = asAdmin) =>
+    (await who.query(api.users.listEmployees, {})).employees.map((e) => [
+      e.name,
+      e.role,
+      e.type,
+      e.activityCount,
+    ]);
+
+  // Nobody from the office until they deliver.
+  expect(await rows()).toEqual([
+    ["Chofer Dos", "driver", "driver", 0],
+    ["Chofer Uno", "driver", "driver", 0],
+    ["Vendedor Dos", "sales", "sales", 0],
+    ["Vendedora Uno", "sales", "sales", 0],
+  ]);
+
+  await asDriver.mutation(api.deliveries.create, await deliveryArgs({ invoice: "F-1" }));
+  await asRivalDriver.mutation(api.deliveries.create, await deliveryArgs({ invoice: "F-1" }));
+  const visit = await visitArgs();
+  await asSales.mutation(api.visits.report, visit);
+  await asRivalSales.mutation(api.visits.report, await visitArgs());
+  // A cancelled visit, started after the other one, isn't work done.
+  await asSales.mutation(
+    api.visits.record,
+    arrivalArgs({ arrivedAt: Date.now() - 60_000, discardedAt: Date.now() }),
+  );
+  await asOffice.mutation(api.deliveries.create, await deliveryArgs({ invoice: "F-2" }));
+
+  const { employees } = await asOffice.query(api.users.listEmployees, {});
+  expect(employees.map((e) => [e.name, e.role, e.type, e.activityCount])).toEqual([
+    ["Auxiliar", "office", "driver", 1],
+    ["Chofer Dos", "driver", "driver", 0],
+    ["Chofer Uno", "driver", "driver", 1],
+    ["Vendedor Dos", "sales", "sales", 0],
+    ["Vendedora Uno", "sales", "sales", 1],
+  ]);
+  const byName = (name: string) => employees.find((e) => e.name === name)!;
+  expect(byName("Vendedora Uno")).toMatchObject({ email: SALES_EMAIL, lastActivityAt: visit.arrivedAt });
+  expect(byName("Chofer Uno").lastActivityAt).toEqual(expect.any(Number));
+  expect(byName("Chofer Dos").lastActivityAt).toBeNull();
+
+  for (const who of [asDriver, asSales]) {
+    await expect(who.query(api.users.listEmployees, {})).rejects.toThrow("Solo el administrador");
+  }
+});
+
+test("the employees list goes by the role someone has now, and names who hasn't signed in", async () => {
+  const { asAdmin, asDriver, asSales, deliveryArgs, visitArgs } = await setupVisits();
+  const list = () => asAdmin.query(api.users.listEmployees, {});
+  const member = async (email: string) =>
+    (await asAdmin.query(api.members.list, {})).find((m) => m.email === email)!._id as Id<"members">;
+
+  await asDriver.mutation(api.deliveries.create, await deliveryArgs({ invoice: "F-1" }));
+  await asSales.mutation(api.visits.report, await visitArgs());
+
+  // A driver who moves to sales starts from zero here: their deliveries stay in Entregas.
+  await asAdmin.mutation(api.members.setRole, { memberId: await member(DRIVER_EMAIL), role: "sales" });
+  expect((await list()).employees.find((e) => e.name === "Chofer Uno")).toMatchObject({
+    role: "sales",
+    type: "sales",
+    activityCount: 0,
+    lastActivityAt: null,
+  });
+  // And a salesperson who moves to the office has no deliveries to be listed by.
+  await asAdmin.mutation(api.members.setRole, { memberId: await member(SALES_EMAIL), role: "office" });
+  expect((await list()).employees.map((e) => e.name)).toEqual([
+    "Chofer Dos",
+    "Chofer Uno",
+    "Vendedor Dos",
+  ]);
+
+  expect((await list()).pending).toEqual([]);
+  await asAdmin.mutation(api.members.add, { email: "vende@example.com", role: "sales" });
+  await asAdmin.mutation(api.members.add, { email: "maneja@example.com", role: "driver" });
+  await asAdmin.mutation(api.members.add, { email: "apoyo@example.com", role: "office" });
+  expect((await list()).pending).toEqual([
+    { email: "maneja@example.com", role: "driver" },
+    { email: "vende@example.com", role: "sales" },
+  ]);
 });

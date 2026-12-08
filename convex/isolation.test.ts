@@ -111,6 +111,7 @@ test("two companies with the same client, factura and vehicle names each see onl
     myVisits: (await sales.query(api.visits.listMine, {})).map((v) => v._id),
     visitClients: (await sales.query(api.clients.listForVisits, {})).map((c) => c._id),
     salespeople: (await office.query(api.users.listSalespeople, {})).map((s) => s.name),
+    employees: (await office.query(api.users.listEmployees, {})).employees.map((e) => e.name),
   });
 
   expect(await seenBy(asAdmin, asDriver, asSales)).toMatchObject({
@@ -129,6 +130,7 @@ test("two companies with the same client, factura and vehicle names each see onl
     myVisits: [ours.visitId],
     visitClients: [ours.clientId],
     salespeople: ["Vendedor Dos", "Vendedora Uno"],
+    employees: ["Chofer Dos", "Chofer Uno", "Vendedor Dos", "Vendedora Uno"],
   });
   expect(await seenBy(asRivalAdmin, asRivalDriver, asRivalSales)).toEqual({
     clients: [theirs.clientId],
@@ -147,6 +149,7 @@ test("two companies with the same client, factura and vehicle names each see onl
     myVisits: [theirs.visitId],
     visitClients: [theirs.clientId],
     salespeople: ["Vendedor Rival"],
+    employees: ["Chofer Rival", "Vendedor Rival"],
   });
 
   // The same factura number in the other company isn't a repeat, and the

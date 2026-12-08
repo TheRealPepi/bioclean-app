@@ -6,7 +6,7 @@ const TABS = [
   { to: "/entregas", label: "Entregas" },
   { to: "/visitas", label: "Visitas" },
   { to: "/rutas", label: "Rutas" },
-  { to: "/choferes", label: "Choferes" },
+  { to: "/empleados", label: "Empleados" },
   { to: "/clientes", label: "Clientes" },
   { to: "/vehiculos", label: "Vehículos" },
 ];

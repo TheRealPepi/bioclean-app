@@ -1,4 +1,5 @@
-import { query } from "./_generated/server";
+import type { Id } from "./_generated/dataModel";
+import { query, type QueryCtx } from "./_generated/server";
 import {
   canCreateCompany,
   capabilitiesFor,
@@ -8,8 +9,34 @@ import {
   legacyRole,
   requireOffice,
   requireVisits,
+  type Role,
 } from "./lib/access";
 import { userByEmail } from "./members";
+
+/** How many deliveries someone has registered in the company, and when the last one was. */
+async function deliveryStats(ctx: QueryCtx, companyId: Id<"companies">, userId: Id<"users">) {
+  const deliveries = await ctx.db
+    .query("deliveries")
+    .withIndex("by_company_driver", (q) => q.eq("companyId", companyId).eq("driverId", userId))
+    .order("desc")
+    .collect();
+  const last = deliveries[0];
+  return { count: deliveries.length, lastAt: last ? (last.deliveredAt ?? last._creationTime) : null };
+}
+
+/** The same for a salesperson's visits. One they cancelled doesn't count. */
+async function visitStats(ctx: QueryCtx, companyId: Id<"companies">, userId: Id<"users">) {
+  const visits = (
+    await ctx.db
+      .query("visits")
+      .withIndex("by_company_salesperson", (q) =>
+        q.eq("companyId", companyId).eq("salespersonId", userId),
+      )
+      .order("desc")
+      .collect()
+  ).filter((visit) => visit.discardedAt === undefined);
+  return { count: visits.length, lastAt: visits[0]?.arrivedAt ?? null };
+}
 
 /**
  * The signed-in user, their role and their company. Someone who isn't a member
@@ -71,27 +98,70 @@ export const listDrivers = query({
         if (member.role === "driver") pendingEmails.push(member.email);
         continue;
       }
-      const deliveries = await ctx.db
-        .query("deliveries")
-        .withIndex("by_company_driver", (q) =>
-          q.eq("companyId", companyId).eq("driverId", user._id),
-        )
-        .order("desc")
-        .collect();
-      if (member.role !== "driver" && deliveries.length === 0) continue;
+      const { count, lastAt } = await deliveryStats(ctx, companyId, user._id);
+      if (member.role !== "driver" && count === 0) continue;
       drivers.push({
         _id: user._id,
         name: displayName(user),
         email: user.email ?? null,
         image: user.image ?? null,
-        deliveryCount: deliveries.length,
-        lastDeliveryAt: deliveries[0] ? (deliveries[0].deliveredAt ?? deliveries[0]._creationTime) : null,
+        deliveryCount: count,
+        lastDeliveryAt: lastAt,
       });
     }
     drivers.sort((a, b) => a.name.localeCompare(b.name, "es"));
     pendingEmails.sort();
 
     return { drivers, pendingEmails };
+  },
+});
+
+/**
+ * The Empleados page: the people who work outside the office, each with one
+ * type that says what they are counted by. A salesperson by their visits; a
+ * driver, and anyone from the office who has delivered, by their deliveries.
+ * What someone did under a role they no longer have isn't counted. Plus the
+ * drivers and salespeople who were given access but have never signed in.
+ */
+export const listEmployees = query({
+  args: {},
+  handler: async (ctx) => {
+    const { companyId } = await requireOffice(ctx);
+    const members = await ctx.db
+      .query("members")
+      .withIndex("by_company", (q) => q.eq("companyId", companyId))
+      .collect();
+
+    const employees = [];
+    const pending: { email: string; role: "driver" | "sales" }[] = [];
+    for (const member of members) {
+      const role: Role = member.role;
+      const type: "driver" | "sales" = role === "sales" ? "sales" : "driver";
+      const user = await userByEmail(ctx, member.email);
+      if (!user) {
+        if (role === "driver" || role === "sales") pending.push({ email: member.email, role });
+        continue;
+      }
+      const stats =
+        type === "sales"
+          ? await visitStats(ctx, companyId, user._id)
+          : await deliveryStats(ctx, companyId, user._id);
+      if (role !== "driver" && role !== "sales" && stats.count === 0) continue;
+      employees.push({
+        _id: user._id,
+        name: displayName(user),
+        email: user.email ?? null,
+        image: user.image ?? null,
+        role,
+        type,
+        activityCount: stats.count,
+        lastActivityAt: stats.lastAt,
+      });
+    }
+    employees.sort((a, b) => a.name.localeCompare(b.name, "es"));
+    pending.sort((a, b) => a.email.localeCompare(b.email));
+
+    return { employees, pending };
   },
 });
 

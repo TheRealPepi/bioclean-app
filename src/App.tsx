@@ -15,7 +15,7 @@ import { VisitsOutboxProvider } from "./lib/VisitsOutboxProvider";
 import { AdminLayout } from "./pages/admin/AdminLayout";
 import { ClientsPage } from "./pages/admin/ClientsPage";
 import { DeliveriesPage } from "./pages/admin/DeliveriesPage";
-import { DriversPage } from "./pages/admin/DriversPage";
+import { EmployeesPage } from "./pages/admin/EmployeesPage";
 import { RoutesPage } from "./pages/admin/RoutesPage";
 import { CompanySettingsPage } from "./pages/admin/settings/CompanySettingsPage";
 import { ReminderSettingsPage } from "./pages/admin/settings/ReminderSettingsPage";
@@ -142,7 +142,9 @@ function OfficeApp({ me }: { me: Me }) {
             }
           />
         ))}
-        <Route path="choferes" element={<DriversPage />} />
+        <Route path="empleados" element={<EmployeesPage />} />
+        {/* What the tab was called when it only listed the drivers. */}
+        <Route path="choferes" element={<Navigate to="/empleados" replace />} />
         <Route path="clientes" element={<ClientsPage />} />
         <Route path="vehiculos" element={<VehiclesPage />} />
         {(manageCompany || manageUsers) && (
