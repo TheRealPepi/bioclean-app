@@ -1,7 +1,12 @@
-import { CheckIcon } from "../../components/Icons";
+import { ColorChoices } from "../../components/ColorChoices";
 import type { Draft } from "../../lib/draft";
 import { STATUS_META, STATUSES, statusStyle } from "../../lib/status";
-import styles from "./OutcomeStep.module.css";
+
+const OPTIONS = STATUSES.map((status) => ({
+  value: status,
+  label: STATUS_META[status].clientLabel,
+  style: statusStyle(status),
+}));
 
 /**
  * The client says how the delivery went, right before signing: that all went
@@ -22,30 +27,15 @@ export function OutcomeStep({
   onAnswered?: () => void;
 }) {
   return (
-    <div className={styles.choices} role="radiogroup" aria-label="¿Cómo llegó la entrega?">
-      {STATUSES.map((status) => {
-        const selected = draft.status === status;
-        return (
-          <button
-            key={status}
-            type="button"
-            role="radio"
-            aria-checked={selected}
-            className={styles.option}
-            style={statusStyle(status)}
-            onClick={() => {
-              // Also drops any explanation left from an older version of the app.
-              onChange({ status, clientNotes: "" });
-              onAnswered?.();
-            }}
-          >
-            <i className={styles.dot} />
-            <span className={styles.text}>{STATUS_META[status].clientLabel}</span>
-            {/* Always there, so the text never moves when the answer changes. */}
-            <span className={styles.mark}>{selected && <CheckIcon size={16} />}</span>
-          </button>
-        );
-      })}
-    </div>
+    <ColorChoices
+      label="¿Cómo llegó la entrega?"
+      options={OPTIONS}
+      value={draft.status}
+      onChange={(status) => {
+        // Also drops any explanation left from an older version of the app.
+        onChange({ status, clientNotes: "" });
+        onAnswered?.();
+      }}
+    />
   );
 }

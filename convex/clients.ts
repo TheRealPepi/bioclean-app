@@ -1,7 +1,7 @@
 import { ConvexError, v } from "convex/values";
 import type { Id } from "./_generated/dataModel";
 import { mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
-import { getCompany, getOwned, requireOffice, requireUser } from "./lib/access";
+import { getCompany, getOwned, requireDelivery, requireOffice, requireVisits } from "./lib/access";
 import { isValidPoint } from "./lib/geo";
 import { cleanEmail, cleanName, cleanPhone, isEmail, isPhone, normalizeKey } from "./lib/text";
 import { notifyChannel } from "./schema";
@@ -12,12 +12,14 @@ const companyClients = (ctx: QueryCtx, companyId: Id<"companies">) =>
     .withIndex("by_company_normalized", (q) => q.eq("companyId", companyId))
     .collect();
 
+/** The clients a delivery can be for: a salesperson's prospects aren't among them yet. */
 export const list = query({
   args: {},
   handler: async (ctx) => {
-    const { companyId } = await requireUser(ctx);
+    const { companyId } = await requireDelivery(ctx);
     const clients = await companyClients(ctx, companyId);
     return clients
+      .filter((c) => !c.prospect)
       .map((c) => ({
         _id: c._id,
         name: c.name,
@@ -49,6 +51,27 @@ export const listAdmin = query({
         whatsapp: c.whatsapp ?? null,
         creditDays: c.creditDays ?? null,
         notifyBy: c.notifyBy ?? null,
+        prospect: c.prospect === true,
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name, "es"));
+  },
+});
+
+/**
+ * Who a salesperson can visit: clients and prospects alike. Salespeople store
+ * it on their phones, so it has nothing about payments.
+ */
+export const listForVisits = query({
+  args: {},
+  handler: async (ctx) => {
+    const { companyId } = await requireVisits(ctx, "visit");
+    const clients = await companyClients(ctx, companyId);
+    return clients
+      .map((c) => ({
+        _id: c._id,
+        name: c.name,
+        prospect: c.prospect === true,
+        lastDeliveryAt: c.lastDeliveryAt ?? null,
       }))
       .sort((a, b) => a.name.localeCompare(b.name, "es"));
   },
@@ -56,12 +79,13 @@ export const listAdmin = query({
 
 /**
  * Returns the company's client matching `name` (ignoring accents/punctuation),
- * creating it if needed.
+ * creating it if needed: as a prospect when a salesperson is the one adding it.
  */
 export async function findOrCreateClient(
   ctx: MutationCtx,
   companyId: Id<"companies">,
   name: string,
+  { prospect = false }: { prospect?: boolean } = {},
 ) {
   const clean = cleanName(name);
   const key = normalizeKey(clean);
@@ -78,12 +102,16 @@ export async function findOrCreateClient(
     name: clean,
     normalizedName: key,
     deliveryCount: 0,
+    ...(prospect ? { prospect: true } : {}),
   });
   return (await getOwned(ctx, companyId, id))!;
 }
 
-/** `fromId` is a client already known to be the caller's company's. */
-async function setDeliveriesClient(
+/**
+ * Points every delivery and visit of `fromId` at `toId`, under `toName`.
+ * `fromId` is a client already known to be the caller's company's.
+ */
+async function setClientOfRecords(
   ctx: MutationCtx,
   fromId: Id<"clients">,
   toId: Id<"clients">,
@@ -95,6 +123,13 @@ async function setDeliveriesClient(
     .collect();
   for (const d of deliveries) {
     await ctx.db.patch(d._id, { clientId: toId, clientName: toName });
+  }
+  const visits = await ctx.db
+    .query("visits")
+    .withIndex("by_client", (q) => q.eq("clientId", fromId))
+    .collect();
+  for (const visit of visits) {
+    await ctx.db.patch(visit._id, { clientId: toId, clientName: toName });
   }
 }
 
@@ -122,7 +157,7 @@ export const rename = mutation({
     }
 
     await ctx.db.patch(clientId, { name: clean, normalizedName: key });
-    await setDeliveriesClient(ctx, clientId, clientId, clean);
+    await setClientOfRecords(ctx, clientId, clientId, clean);
   },
 });
 
@@ -177,7 +212,7 @@ export const updateBilling = mutation({
   },
 });
 
-/** Moves every delivery of `fromId` to `intoId` and deletes `fromId`. */
+/** Moves every delivery and visit of `fromId` to `intoId` and deletes `fromId`. */
 export const merge = mutation({
   args: { fromId: v.id("clients"), intoId: v.id("clients") },
   handler: async (ctx, { fromId, intoId }) => {
@@ -187,7 +222,7 @@ export const merge = mutation({
     const into = await getOwned(ctx, companyId, intoId);
     if (!from || !into) throw new ConvexError("El cliente ya no existe.");
 
-    await setDeliveriesClient(ctx, fromId, intoId, into.name);
+    await setClientOfRecords(ctx, fromId, intoId, into.name);
     await ctx.db.patch(intoId, {
       deliveryCount: into.deliveryCount + from.deliveryCount,
       lastDeliveryAt: Math.max(into.lastDeliveryAt ?? 0, from.lastDeliveryAt ?? 0) || undefined,
@@ -196,6 +231,8 @@ export const merge = mutation({
       whatsapp: into.whatsapp ?? from.whatsapp,
       creditDays: into.creditDays ?? from.creditDays,
       notifyBy: into.notifyBy ?? from.notifyBy,
+      // A client as soon as one of the two is.
+      prospect: into.prospect && from.prospect ? true : undefined,
     });
     const reminders = await ctx.db
       .query("reminders")

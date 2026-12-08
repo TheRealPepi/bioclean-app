@@ -1,13 +1,9 @@
 import { useMutation, useQuery } from "convex/react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Link, useLocation, useParams } from "react-router-dom";
 import { api } from "../../convex/_generated/api";
-import {
-  ChevronLeftIcon,
-  CloseIcon,
-  DownloadIcon,
-  ExternalIcon,
-} from "../components/Icons";
+import { ChevronLeftIcon, DownloadIcon, ExternalIcon } from "../components/Icons";
+import { Lightbox } from "../components/Lightbox";
 import { CenteredSpinner, Spinner } from "../components/Spinner";
 import { PaymentBadge } from "../components/PaymentBadge";
 import { StatusBadge } from "../components/StatusBadge";
@@ -326,29 +322,6 @@ function PdfButton({ delivery }: { delivery: DeliveryDetails }) {
         {busy ? "Generando PDF…" : "Descargar PDF"}
       </button>
       {error && <span className="error-text">No se pudo generar el PDF.</span>}
-    </div>
-  );
-}
-
-function Lightbox({ url, caption, onClose }: { url: string; caption: string; onClose: () => void }) {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [onClose]);
-
-  return (
-    <div className={styles.lightbox} role="dialog" aria-label={caption} onClick={onClose}>
-      <button type="button" className={styles.lightboxClose} aria-label="Cerrar" onClick={onClose}>
-        <CloseIcon size={24} />
-      </button>
-      <img src={url} alt={caption} onClick={(e) => e.stopPropagation()} />
-      <div className={styles.lightboxCaption}>
-        {caption} ·{" "}
-        <a href={url} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}>
-          Abrir original
-        </a>
-      </div>
     </div>
   );
 }

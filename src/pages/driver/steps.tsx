@@ -7,6 +7,7 @@ import { PhotoCapture } from "../../components/PhotoCapture";
 import { Spinner } from "../../components/Spinner";
 import { formatShort } from "../../lib/dates";
 import { MAX_GOODS_PHOTOS, type Draft, type DraftInvoice, type LatLng } from "../../lib/draft";
+import { getPosition } from "../../lib/geolocation";
 import { osmEmbedUrl } from "../../lib/maps";
 import { LOCATION_SOURCE_LABEL } from "../../lib/payment";
 import { STATUS_META } from "../../lib/status";
@@ -316,38 +317,7 @@ export function InvoicesStep({
 
 // ---------------------------------------------------------------- Ubicación
 
-function geolocationError(error: GeolocationPositionError): string {
-  switch (error.code) {
-    case error.PERMISSION_DENIED:
-      return "Permite el acceso a tu ubicación en el navegador (configuración del sitio) y vuelve a intentar.";
-    case error.POSITION_UNAVAILABLE:
-      return "No se pudo obtener la ubicación. Revisa que el GPS esté encendido.";
-    default:
-      return "Tardó demasiado en obtener la ubicación. Inténtalo de nuevo.";
-  }
-}
-
-function getPosition(maximumAge: number): Promise<LatLng> {
-  return new Promise((resolve, reject) => {
-    if (!window.isSecureContext || !("geolocation" in navigator)) {
-      reject(new Error("Este navegador no permite obtener la ubicación (se requiere HTTPS)."));
-      return;
-    }
-    navigator.geolocation.getCurrentPosition(
-      (pos) =>
-        resolve({
-          lat: pos.coords.latitude,
-          lng: pos.coords.longitude,
-          accuracy: pos.coords.accuracy,
-        }),
-      (err) => reject(new Error(geolocationError(err))),
-      // Without mobile data the first GPS fix can take a while.
-      { enableHighAccuracy: true, timeout: 45000, maximumAge },
-    );
-  });
-}
-
-function MapPreview({ point, title }: { point: LatLng; title: string }) {
+export function MapPreview({ point, title }: { point: LatLng; title: string }) {
   const online = useOnline();
   return (
     <>
@@ -518,7 +488,7 @@ export function LocationStep({
 
 // ---------------------------------------------------------------- Revisión
 
-function Thumb({ blob, label }: { blob: Blob | undefined; label: string }) {
+export function Thumb({ blob, label }: { blob: Blob | undefined; label: string }) {
   const url = useObjectUrl(blob);
   return (
     <figure className={styles.thumb}>
@@ -528,22 +498,25 @@ function Thumb({ blob, label }: { blob: Blob | undefined; label: string }) {
   );
 }
 
-function ReviewRow({
+export function ReviewRow({
   label,
   onEdit,
   children,
 }: {
   label: string;
-  onEdit: () => void;
+  /** Left out for what can no longer be changed. */
+  onEdit?: () => void;
   children: ReactNode;
 }) {
   return (
     <div className={styles.reviewRow}>
       <div className={styles.reviewLabel}>
         <span>{label}</span>
-        <button type="button" onClick={onEdit}>
-          Editar
-        </button>
+        {onEdit && (
+          <button type="button" onClick={onEdit}>
+            Editar
+          </button>
+        )}
       </div>
       <div className={styles.reviewValue}>{children}</div>
     </div>

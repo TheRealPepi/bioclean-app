@@ -2,8 +2,11 @@
 // Shared by the Convex function tests (convex/*.test.ts). Convex doesn't deploy
 // files with more than one dot in their name, so none of this reaches the backend.
 import { convexTest } from "convex-test";
+import type { FunctionArgs } from "convex/server";
 import { vi } from "vitest";
+import type { api } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
+import { isoDate, shiftDays } from "./lib/dates";
 import schema from "./schema";
 
 // Every function module, plus _generated (how convex-test finds this folder).
@@ -20,6 +23,9 @@ export const CREATOR_EMAIL = "nueva-empresa@example.com";
 export const OUTSIDER_EMAIL = "nadie@example.com";
 export const RIVAL_ADMIN_EMAIL = "oficina@rival.example";
 export const RIVAL_DRIVER_EMAIL = "chofer@rival.example";
+export const SALES_EMAIL = "vendedora@example.com";
+export const OTHER_SALES_EMAIL = "vendedor2@example.com";
+export const RIVAL_SALES_EMAIL = "vendedor@rival.example";
 
 /** A point in Cozumel, and one about 1 km north of it. */
 export const HERE = { lat: 20.5, lng: -86.95 };
@@ -125,3 +131,71 @@ type DeliveryArgs = {
   deliveredAt?: number;
   clientRequestId?: string;
 };
+
+type VisitArgs = FunctionArgs<typeof api.visits.report>;
+type VisitClockArgs = FunctionArgs<typeof api.visits.record>;
+
+/**
+ * `setup()` plus salespeople: two in the first company, one in the second.
+ * Apart from `setup()` because most tests count the members it creates.
+ */
+export async function setupVisits() {
+  const base = await setup();
+  const { t, companyId, otherCompanyId, photo } = base;
+  const salesperson = async (name: string, email: string, company: Id<"companies">) => {
+    const id = await t.run(async (ctx) => {
+      await ctx.db.insert("members", { companyId: company, role: "sales", email });
+      return await ctx.db.insert("users", { name, email });
+    });
+    return { id, as: t.withIdentity({ subject: `${id}|test` }) };
+  };
+  const sales = await salesperson("Vendedora Uno", SALES_EMAIL, companyId);
+  const otherSales = await salesperson("Vendedor Dos", OTHER_SALES_EMAIL, companyId);
+  const rivalSales = await salesperson("Vendedor Rival", RIVAL_SALES_EMAIL, otherCompanyId);
+
+  let requests = 0;
+  /**
+   * Valid arguments for `visits.record`: they arrived at a prospect's 21
+   * minutes ago and are still there.
+   */
+  const arrivalArgs = (overrides: Partial<VisitClockArgs> = {}) =>
+    ({
+      clientRequestId: `visit-${++requests}`,
+      arrivedAt: Date.now() - 21 * 60_000,
+      location: HERE,
+      clientName: "Hotel Cozumel",
+      type: "prospecto",
+      ...overrides,
+    }) satisfies VisitClockArgs;
+  /**
+   * Valid arguments for `visits.report`, which also carries the visit's clock:
+   * a whole visit of 20 minutes that ended a minute ago.
+   */
+  const visitArgs = async (overrides: Partial<VisitArgs> = {}) => {
+    const now = Date.now();
+    return {
+      ...arrivalArgs(),
+      leftAt: now - 60_000,
+      reportedAt: now - 30_000,
+      clientName: "Hotel Cozumel",
+      type: "prospecto",
+      storefrontPhotoId: await photo(),
+      contact: { name: "Ana López", role: "Compras", whatsapp: "987 123 4567" },
+      result: "cotizacion",
+      nextStep: "Enviar cotización",
+      followUpOn: shiftDays(isoDate(now, "America/Cancun"), 3),
+      ...overrides,
+    } satisfies VisitArgs;
+  };
+
+  return {
+    ...base,
+    salesId: sales.id,
+    asSales: sales.as,
+    asOtherSales: otherSales.as,
+    rivalSalesId: rivalSales.id,
+    asRivalSales: rivalSales.as,
+    arrivalArgs,
+    visitArgs,
+  };
+}

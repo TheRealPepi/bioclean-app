@@ -1,0 +1,77 @@
+/* The visit they're on, at the top of the salesperson's home screen. The rest
+   of the screen uses the driver's home styles. */
+
+.visit {
+  display: grid;
+  gap: 14px;
+  margin-top: 18px;
+  padding: 16px;
+  border: 1px solid var(--green-100);
+  background: var(--green-50);
+}
+
+/* They left, or must have: what is missing is the report. */
+.visitPending {
+  border-color: #fcd34d;
+  background: var(--warning-bg);
+}
+
+.eyebrow {
+  display: block;
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.title {
+  display: block;
+  margin-top: 2px;
+  font-size: 18px;
+  line-height: 1.3;
+}
+
+.sub {
+  display: block;
+  margin-top: 2px;
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.actions {
+  display: grid;
+  gap: 8px;
+}
+
+.actions :global(.btn) {
+  width: 100%;
+  text-decoration: none;
+}
+
+/* What is rarely tapped, and shouldn't be by mistake. */
+.minor {
+  display: flex;
+  justify-content: center;
+}
+
+.minor button {
+  padding: 6px 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: underline;
+}
+
+.minor button:disabled {
+  opacity: 0.5;
+}
+
+.error {
+  margin: 0;
+  color: var(--danger);
+  font-size: 14px;
+  font-weight: 600;
+}

@@ -4,6 +4,7 @@ import type { Me } from "../../lib/me";
 
 const TABS = [
   { to: "/entregas", label: "Entregas" },
+  { to: "/visitas", label: "Visitas" },
   { to: "/rutas", label: "Rutas" },
   { to: "/choferes", label: "Choferes" },
   { to: "/clientes", label: "Clientes" },

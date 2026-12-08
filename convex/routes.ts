@@ -6,8 +6,8 @@ import {
   getCompany,
   getOwned,
   memberByEmail,
+  requireDelivery,
   requireOffice,
-  requireUser,
 } from "./lib/access";
 import { isValidPoint, type Point } from "./lib/geo";
 import { MAX_ROUTE_STOPS, ROUTE_KEEP_MS, ROUTE_TTL_MS } from "./lib/routes";
@@ -68,7 +68,7 @@ export const listAdmin = query({
 export const listMine = query({
   args: {},
   handler: async (ctx) => {
-    const { user, companyId } = await requireUser(ctx);
+    const { user, companyId } = await requireDelivery(ctx);
     const routes = await ctx.db
       .query("routes")
       .withIndex("by_company_driver", (q) =>

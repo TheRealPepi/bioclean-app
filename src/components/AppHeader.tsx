@@ -8,22 +8,35 @@ import styles from "./AppHeader.module.css";
 
 type Tab = { to: string; label: string; end?: boolean };
 
-export function AppHeader({ me, tabs }: { me: Me; tabs?: Tab[] }) {
+/** What is saved on the phone and not uploaded yet, e.g. 2 "visitas". */
+type Pending = { count: number; one: string; many: string };
+
+export function AppHeader({
+  me,
+  tabs,
+  pending,
+}: {
+  me: Me;
+  tabs?: Tab[];
+  /** Defaults to the driver's deliveries waiting to upload. */
+  pending?: Pending;
+}) {
   const { signOut } = useAuthActions();
   const online = useOnline();
-  const waiting = useOutbox()?.items.length ?? 0;
+  const deliveries = useOutbox()?.items.length ?? 0;
+  const waiting = pending ?? { count: deliveries, one: "entrega", many: "entregas" };
 
   function handleSignOut() {
-    // Signing out needs the server, and deliveries waiting on the phone only
-    // upload once this same driver signs in again.
+    // Signing out needs the server, and what is waiting on the phone only
+    // uploads once this same person signs in again.
     if (!online) {
       alert("Necesitas señal para salir de la cuenta.");
       return;
     }
     if (
-      waiting > 0 &&
+      waiting.count > 0 &&
       !confirm(
-        `Tienes ${waiting} ${waiting === 1 ? "entrega" : "entregas"} sin subir. Se quedarán en este teléfono y se subirán cuando vuelvas a entrar con tu cuenta. ¿Salir de todos modos?`,
+        `Tienes ${waiting.count} ${waiting.count === 1 ? waiting.one : waiting.many} sin subir. Se quedarán en este teléfono y se subirán cuando vuelvas a entrar con tu cuenta. ¿Salir de todos modos?`,
       )
     ) {
       return;

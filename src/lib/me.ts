@@ -17,6 +17,7 @@ export const ROLE_LABELS: Record<Role, string> = {
   admin: "Administrador",
   office: "Oficina",
   driver: "Chofer",
+  sales: "Vendedor",
 };
 
 /** What each role can do, as the users page explains it. */
@@ -25,6 +26,7 @@ export const ROLE_HELP: Record<Role, string> = {
   admin: "Todo: entregas, rutas, clientes, usuarios y configuración.",
   office: "El trabajo diario: entregas, rutas, clientes, vehículos y pagos.",
   driver: "Registra entregas desde su teléfono y ve sus rutas.",
+  sales: "Registra sus visitas a clientes y prospectos desde su teléfono.",
 };
 
 /** The member `users.me` describes, or null for someone who isn't in a company. */
@@ -36,8 +38,8 @@ export function memberFrom(result: MeResult | null | undefined): Me | null {
 }
 
 /**
- * The driver profile stored on this phone, used to open the app without
- * signal. One stored by an app version from before companies only says
+ * The profile of a driver or a salesperson stored on this phone, used to open
+ * the app without signal. One stored by an app version from before companies only says
  * `role: "driver"`: it's completed with what was true then, so a driver who
  * updates the app while offline keeps working. The next answer from the
  * server replaces it.

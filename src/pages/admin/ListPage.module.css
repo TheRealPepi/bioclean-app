@@ -118,6 +118,19 @@
   text-decoration: underline;
 }
 
+/* A client a salesperson added in a visit and that hasn't ordered yet. */
+.tag {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: #dbeafe;
+  color: #1d4ed8;
+  font-size: 12px;
+  font-weight: 700;
+  vertical-align: middle;
+}
+
 .actions {
   display: flex;
   flex-wrap: wrap;

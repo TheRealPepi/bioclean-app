@@ -4,6 +4,7 @@ Web app para registrar las entregas de los choferes y consultarlas desde la ofic
 
 - **Choferes (teléfono):** botón **+ Nueva entrega** → asistente paso a paso: cliente, vehículo, fotos de la mercancía (una o varias, botón **Agregar otra foto**), foto de quien recibe, facturas ya firmadas (número y foto de cada una; botón **Agregar otra factura** si el cliente pide varias), ubicación, pago (**Pagado** o **Crédito**) y anotaciones (opcionales). Al final el chofer le pasa el teléfono al cliente, que elige cómo llegó la entrega ("Todo me llegó bien" o el problema que hubo) y pone su firma o sus iniciales. En el paso de ubicación se muestra la ubicación guardada del cliente: el chofer toca **Continuar con esta ubicación** o **Modificar ubicación para esta entrega** (toma el GPS; solo cambia esa entrega, no la ubicación guardada del cliente). Ven sus entregas del día. Si se cierra el navegador o se va la señal, el avance (fotos incluidas) se guarda en el teléfono y pueden continuar.
 - **Oficina (computadora):** tabla de entregas con filtros por fecha, chofer, cliente/factura y estatus; exportación a Excel (CSV); detalle de cada entrega con fotos y mapa; **Descargar PDF** del comprobante para adjuntarlo a un correo. Filtro por pago (pagado/crédito). Pestaña **Rutas** para planear el recorrido del día de un chofer (ver [Rutas](#rutas)). Pestañas para ver choferes, renombrar/fusionar clientes duplicados (y quitar la ubicación guardada de un cliente que se mudó) y agregar, renombrar o eliminar **Vehículos**. En **Clientes → Recordatorios…** se configuran los avisos de pago por correo o WhatsApp de las entregas a crédito, y en el detalle de una entrega a crédito está el botón **Marcar como pagado** (ver [Recordatorios de pago](#recordatorios-de-pago)). El dueño y los administradores tienen además la pestaña **Configuración**: datos de la empresa, usuarios y recordatorios.
+- **Vendedores (teléfono):** **Nueva visita** al llegar con un cliente o prospecto (elige el cliente y empieza la visita con su ubicación) y **Terminar visita** al irse, que abre el reporte de cómo fue; la oficina las ve desde que el vendedor llega en la pestaña **Visitas** (ver [Visitas de venta](#visitas-de-venta)).
 
 Stack: Vite + React + TypeScript, CSS Modules, Convex (base de datos, fotos y login con Google vía Convex Auth).
 
@@ -86,6 +87,7 @@ La app se puede instalar en el teléfono y funciona sin internet:
 - **Al volver la señal:** las entregas se suben solas mientras la app esté abierta (en iPhone no se suben con la app cerrada). La fecha y hora que quedan registradas son las del momento en que se guardó, no las de la subida. Si una entrega se sube dos veces por un corte de señal, el servidor la reconoce y no la duplica.
 - Si el servidor rechaza una entrega, se queda en el teléfono marcada como *No se pudo subir* con el motivo y el botón **Reintentar**. Nunca se borra sola.
 - Para salir de la cuenta hace falta señal, y la app avisa si quedan entregas sin subir.
+- Las **visitas** de los vendedores funcionan igual: cada toque (*Empezar visita*, *Terminar visita*, *Guardar reporte*) se guarda primero en el teléfono y se sube solo al volver la señal. Las que ya terminaron y siguen sin subir aparecen en **Por subir**.
 
 **Al publicar esta versión por primera vez**, corre una vez (asigna la fecha de entrega a las entregas anteriores para que sigan apareciendo en los filtros por fecha):
 
@@ -140,6 +142,34 @@ El mapa y el buscador de direcciones de **Nueva ruta** usan Google Maps. Sin la 
 - Lo que se escribe en el buscador se envía a Google, y solo busca dentro de Cozumel (`COZUMEL` en `src/lib/geocode.ts`).
 - Si el mapa muestra *Google Maps rechazó la llave*, revisa los pasos 1 a 3 (facturación, APIs habilitadas y la dirección web permitida).
 - Si el mapa carga pero el buscador dice *Google no aceptó la búsqueda*, falta **Places API (New)**: debe estar habilitada en el mismo proyecto de la llave (no confundir con la *Places API* anterior) y marcada en la *Restricción de API* de la llave. El cambio tarda unos minutos en aplicar.
+
+## Visitas de venta
+
+Para los vendedores: quien visita clientes y prospectos para vender, no para entregar. Todas las empresas las tienen: basta dar a alguien el rol **Vendedor** en **Configuración → Usuarios**.
+
+Una visita tiene tres momentos en el teléfono del vendedor, en este orden: la llegada, la salida y el reporte. El reporte se llena después de salir y nunca cambia las horas: la visita dura de la llegada a la salida, tarde lo que tarde el reporte.
+
+- **Nueva visita** (botón de la pantalla de inicio, como *Nueva entrega*): la llegada, en tres pasos. Hasta tocar *Empezar visita* no se guarda nada; cerrar el asistente no deja rastro.
+  1. **Cliente o prospecto:** se elige de la lista o se escribe uno nuevo. El **tipo de visita** (prospecto nuevo, cliente actual, cliente inactivo) lo pone la app y el vendedor no lo cambia: un nombre nuevo o un prospecto es prospecto, y un cliente sin entregas en 90 días es inactivo.
+  2. **Ubicación:** el teléfono toma su ubicación (GPS) al entrar al paso y la muestra en el mapa; se puede actualizar. Sin ubicación no se puede registrar la llegada.
+  3. **Empezar visita:** la hora de llegada es la del momento en que se toca. Si pasaron más de 5 minutos desde que se tomó la ubicación, se vuelve a tomar.
+- **Visita en curso** (pantalla de inicio): después de empezarla, el inicio muestra la visita con su cliente y la hora de llegada, el botón **Terminar visita** y el enlace **Cancelar visita**. Nada más.
+- **Terminar visita:** guarda la hora de salida, al momento, y abre el reporte. El teléfono intenta además tomar la ubicación durante unos segundos; si no puede, la salida queda guardada sin ella. La duración de la visita es de la llegada a este toque.
+- **Reporte:** se abre al terminar la visita. Un asistente pensado para llenarse en menos de dos minutos, casi todo con botones. Lo que se va llenando se guarda en el teléfono (fotos incluidas): si se cierra a medias, el inicio muestra **Falta el reporte** con el botón para continuarlo.
+  1. **Foto de la fachada** o del letrero, tomada con la cámara.
+  2. **Con quién habló:** nombre, puesto y WhatsApp; la foto de la tarjeta de presentación es opcional.
+  3. **Resultado:** levantó pedido (pide el monto), pidió cotización, se dejó muestra, volver a visitar o sin interés (pide el motivo: precio, ya tiene proveedor, no decide él, otro).
+  4. **Próximo paso** y **fecha de seguimiento**, obligatorios salvo en *sin interés*.
+  5. **Guardar reporte:** desde ese momento el reporte ya no se puede cambiar.
+- **El cliente no se cambia después de la llegada:** si se eligió mal, se cancela la visita y se registra otra.
+- **Una visita a la vez:** el botón *Nueva visita* aparece cuando la anterior ya tiene su reporte guardado (o se canceló).
+- **Si olvida tocar *Terminar visita*:** al tocarlo tarde, la hora de salida es la de ese toque; en la oficina, la ubicación de salida lejos de la de llegada lo delata. Si la visita lleva más de 12 horas abierta, la app ya no guarda hora: queda como **Salida sin registrar**, sin hora de salida ni duración, y *Terminar visita* solo abre el reporte. La app nunca inventa una hora.
+- **Cancelar visita:** una visita sin reporte se puede cancelar (un toque por error, no había nadie). No se borra: la oficina la ve como **Cancelada**, con su cliente, hora y ubicación de llegada.
+- **En la oficina:** la pestaña **Visitas** muestra cada visita, con su cliente, desde que el vendedor la empieza, así que también sirve para ver quién está dónde. Tiene filtros por fecha, vendedor, tipo de visita, estado, resultado y cliente o contacto. Los estados son **En visita** (llegó y no ha salido), **Sin reporte** (salió y falta el reporte), **Completa** y **Cancelada**. El detalle tiene las fotos, la ubicación de llegada en el mapa, las horas y la duración; si el teléfono tomó la ubicación al salir, dice a cuántos metros de la llegada fue y lo resalta cuando fue lejos (señal de que *Terminar visita* se tocó tarde). El vendedor ve solo sus propias visitas.
+- **Prospectos:** un nombre nuevo escrito en una visita se guarda en la lista de clientes marcado como *Prospecto* (se ve en la pestaña **Clientes**) cuando se guarda el reporte; una visita cancelada no deja prospecto. Los choferes no lo ven al registrar una entrega hasta que deja de ser prospecto: cuando una visita termina en *levantó pedido* o cuando se le registra la primera entrega.
+- **Seguimientos:** por ahora la fecha de seguimiento y el próximo paso solo se guardan y se muestran. No hay avisos ni lista de pendientes.
+- De una visita no se puede editar ni borrar nada una vez guardado (la llegada, la salida, el reporte), igual que una entrega.
+- **Límites:** una visita que solo quedó en el servidor (teléfono perdido o app reinstalada a media visita) no se puede retomar desde otro teléfono; la oficina la ve *Sin reporte*. La app no detecta sola que el vendedor se fue: en un navegador no se puede seguir la ubicación con la app cerrada.
 
 ## Recordatorios de pago
 
@@ -209,7 +239,7 @@ Cada empresa usa su propia cuenta de WhatsApp Business. WhatsApp solo permite qu
 
 ## Empresas, usuarios y roles
 
-- **Una empresa por correo.** Un correo es usuario de una sola empresa. Todo lo que se registra (clientes, entregas, facturas, vehículos, rutas, recordatorios) pertenece a la empresa de quien lo registró, y ninguna función devuelve ni cambia datos de otra.
+- **Una empresa por correo.** Un correo es usuario de una sola empresa. Todo lo que se registra (clientes, entregas, facturas, vehículos, rutas, recordatorios, visitas) pertenece a la empresa de quien lo registró, y ninguna función devuelve ni cambia datos de otra.
 - **Crear una empresa:** solo los correos de `COMPANY_CREATOR_EMAILS` (ver [Configuración inicial](#configuración-inicial)). Para dar de alta a un cliente nuevo, agrega su correo a esa variable y pídele que entre a la app.
 - **Usuarios:** en **Configuración → Usuarios** se agrega el correo de Google de cada persona con su rol. No se envía invitación: la persona tiene acceso en cuanto entra con esa cuenta, y mientras tanto aparece como *Aún no ha entrado*. Cambiar el rol o quitar a alguien aplica en su siguiente acción.
 
@@ -219,6 +249,9 @@ Cada empresa usa su propia cuenta de WhatsApp Business. WhatsApp solo permite qu
   | **Administrador** | Todo: el trabajo diario, los usuarios y la configuración de la empresa. |
   | **Oficina** | El trabajo diario: entregas, rutas, clientes, vehículos y pagos. No ve Configuración. |
   | **Chofer** | Registrar entregas desde su teléfono y ver sus rutas. |
+  | **Vendedor** | Registrar sus visitas a clientes y prospectos desde su teléfono. No registra entregas (ver [Visitas de venta](#visitas-de-venta)). |
+
+  Cada persona tiene un solo rol: es chofer o vendedor, no ambos.
 
 - **Configuración → Empresa:** nombre (aparece en la app, en los PDF y en los recordatorios), lema, zona horaria (los días y las fechas límite de pago se cuentan en ella), clave de país de los teléfonos y zona de servicio (la búsqueda de direcciones al armar rutas se limita a ella).
 - **Para quien opera la instalación** (comandos internos, no están en la app):
@@ -263,6 +296,7 @@ Luego publica. Si alguna fila se quedó sin empresa, Convex rechaza la publicaci
 - **Factura repetida:** si un número de factura ya está en otra entrega del mismo cliente (de cualquier chofer), el asistente pregunta si es un **seguimiento** de esa entrega. Con "Sí" el chofer continúa y la entrega queda marcada como *Seguimiento*; con "No" no puede continuar hasta corregir el número o quitar la factura, para no duplicar la entrega. Si la factura ya está registrada para **otro cliente** no hay seguimiento posible: el asistente no deja continuar hasta corregir el número o el cliente. Sin señal no se puede consultar: la entrega se guarda y, al subirse, queda marcada como *Posible duplicado* para que la oficina la revise (lo mismo si dos choferes registran la misma factura casi al mismo tiempo). Ambas marcas se ven en la lista de entregas, en el detalle y en el CSV.
 - **Ubicación del cliente:** la primera entrega de un cliente guarda su ubicación. En las siguientes, si el chofer la modifica a más de 75 m, la entrega queda marcada como *Ubicación modificada en esta entrega*. Al continuar con la ubicación guardada, la app toma el GPS del chofer en segundo plano como comprobante (se ve en el detalle de la entrega).
 - **Pago:** una entrega a crédito se marca como pagada desde su detalle (solo la oficina). Las entregas anteriores a esta función conservan lo que registró el chofer.
+- **Visitas:** publicar la versión que las trae no requiere correr nada. El monto de un pedido es un número sin moneda. La ubicación de una visita no cambia la ubicación guardada del cliente (esa la fija su primera entrega).
 - **Vehículos:** la lista se guarda en el teléfono como la de clientes, así que funciona sin señal. Eliminar un vehículo solo lo oculta para los choferes; las entregas anteriores lo conservan y se puede restaurar.
 
 ## Estructura
@@ -278,9 +312,11 @@ convex/            Backend: esquema, funciones y reglas de acceso
   lib/reminderEmail.ts  Diseño (HTML) del correo de recordatorio
   crons.ts         Tareas programadas: envía los recordatorios y borra rutas vencidas
   routes.ts        Rutas planeadas por la oficina
+  visits.ts        Visitas de venta
+  lib/visits.ts    Reglas de una visita (las mismas en el servidor y en el teléfono)
   lib/due.ts       Fecha límite de pago y qué aviso toca cada día
 src/
-  pages/admin/     Entregas, Rutas, Choferes, Clientes, Vehículos
+  pages/admin/     Entregas, Visitas, Rutas, Choferes, Clientes, Vehículos
   pages/admin/settings/  Configuración: Empresa, Usuarios, Recordatorios
   pages/login/     Entrar, sin acceso y crear empresa
   components/RouteMap.tsx  Mapa de la ruta (Google Maps)
@@ -293,4 +329,10 @@ src/
   lib/draft.ts     Borrador del asistente guardado en el teléfono
   lib/outbox.ts    Entregas guardadas en el teléfono esperando subirse
   lib/OutboxProvider.tsx  Sube esas entregas cuando hay señal
+  lib/sync.ts      Lo que comparten las dos colas de subida (fotos, reintentos)
+  pages/sales/     Inicio del vendedor (Nueva visita / Terminar visita), llegada y reporte de la visita
+  pages/VisitPage.tsx      Detalle de visita (oficina y vendedor)
+  lib/visitSteps.ts  Pasos de la llegada y del reporte de una visita, y qué pide cada uno
+  lib/localVisit.ts  La visita en el teléfono: qué hace cada toque y qué falta subir
+  lib/VisitsOutboxProvider.tsx  Guarda cada toque y sube las visitas cuando hay señal
 ```

@@ -16,7 +16,7 @@ export const userByEmail = (ctx: QueryCtx, email: string) =>
     .withIndex("email", (q) => q.eq("email", email))
     .first();
 
-const ROLE_ORDER: Role[] = ["owner", "admin", "office", "driver"];
+const ROLE_ORDER: Role[] = ["owner", "admin", "office", "driver", "sales"];
 
 export const list = query({
   args: {},

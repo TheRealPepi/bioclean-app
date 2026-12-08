@@ -5,7 +5,7 @@ import type { QueryCtx } from "../_generated/server";
 import { cleanEmail } from "./text";
 
 // Who can do what. A person has access when their Google account's email is a
-// member of a company (`members` table), with one of four roles. Every public
+// member of a company (`members` table), with one of five roles. Every public
 // function starts with one of the `require…` guards below, which also say which
 // company the caller belongs to; everything it then reads or writes is that
 // company's (`getOwned`, and indexes that start with `companyId`).
@@ -15,23 +15,26 @@ export type Role = Doc<"members">["role"];
 
 /**
  * What app versions from before companies call the role: they only know the
- * office and the drivers. Still returned by `users.me` for them.
+ * office and the drivers. Still returned by `users.me` for them; null for a
+ * role they have no screen for.
  */
 export type LegacyRole = "admin" | "driver";
 
 /**
  * - deliver: the phone app for registering deliveries is their home screen.
+ * - visit: the phone app for registering sales visits is their home screen.
  * - office: the day-to-day work (deliveries, routes, clients, vehicles, payments).
  * - manageUsers: add and remove members.
  * - manageCompany: change the company's settings.
  */
-export type Capability = "deliver" | "office" | "manageUsers" | "manageCompany";
+export type Capability = "deliver" | "visit" | "office" | "manageUsers" | "manageCompany";
 
 const CAPABILITIES: Record<Role, readonly Capability[]> = {
   owner: ["office", "manageUsers", "manageCompany"],
   admin: ["office", "manageUsers", "manageCompany"],
   office: ["office"],
   driver: ["deliver"],
+  sales: ["visit"],
 };
 
 /** Nothing for someone without a role, or with one this version doesn't know. */
@@ -40,8 +43,9 @@ export function capabilitiesFor(role: Role | null | undefined): readonly Capabil
 }
 
 export function legacyRole(role: Role | null | undefined): LegacyRole | null {
-  if (!role) return null;
-  return capabilitiesFor(role).includes("office") ? "admin" : "driver";
+  const can = capabilitiesFor(role);
+  if (can.includes("office")) return "admin";
+  return can.includes("deliver") ? "driver" : null;
 }
 
 /** Parses a comma/space/semicolon separated env var into a set of lowercase emails. */
@@ -110,6 +114,32 @@ export const requireOffice = (ctx: QueryCtx) => requireCapability(ctx, "office")
 export const requireAdmin = (ctx: QueryCtx, capability: "manageUsers" | "manageCompany") =>
   requireCapability(ctx, capability);
 
+/**
+ * Registering deliveries and what that needs (clients, vehicles, routes): the
+ * drivers, and the office, who sometimes deliver too.
+ */
+export async function requireDelivery(ctx: QueryCtx) {
+  const viewer = await requireUser(ctx);
+  const can = capabilitiesFor(viewer.role);
+  if (!can.includes("deliver") && !can.includes("office")) {
+    throw new ConvexError("Tu usuario no registra entregas.");
+  }
+  return viewer;
+}
+
+/**
+ * The sales visits, for a caller with any of `anyOf`: the salespeople register
+ * them, the office reviews them.
+ */
+export async function requireVisits(ctx: QueryCtx, ...anyOf: ("visit" | "office")[]) {
+  const viewer = await requireUser(ctx);
+  const can = capabilitiesFor(viewer.role);
+  if (!anyOf.some((capability) => can.includes(capability))) {
+    throw new ConvexError("Tu usuario no tiene acceso a las visitas.");
+  }
+  return { ...viewer, company: await getCompany(ctx, viewer.companyId) };
+}
+
 /** The caller's company. It exists for as long as it has members. */
 export async function getCompany(ctx: QueryCtx, companyId: Id<"companies">) {
   const company = await ctx.db.get(companyId); // tenant-ok: the caller's own company
@@ -124,7 +154,8 @@ type TenantTable =
   | "routes"
   | "reminders"
   | "invoiceNumbers"
-  | "members";
+  | "members"
+  | "visits";
 
 /**
  * The row with that id, or null when it doesn't exist or belongs to another

@@ -7,6 +7,7 @@ import {
   getViewer,
   legacyRole,
   requireOffice,
+  requireVisits,
 } from "./lib/access";
 import { userByEmail } from "./members";
 
@@ -28,7 +29,8 @@ export const me = query({
       name: displayName(user),
       email: user.email ?? null,
       image: user.image ?? null,
-      // "admin" or "driver": all that app versions from before companies know.
+      // "admin" or "driver": all that app versions from before companies know
+      // (null for a salesperson, whom they have no screen for).
       role: legacyRole(member?.role),
       memberRole: member?.role ?? null,
       can: capabilitiesFor(member?.role),
@@ -61,6 +63,8 @@ export const listDrivers = query({
     const drivers = [];
     const pendingEmails = [];
     for (const member of members) {
+      // Not even one who delivered before: a salesperson can't be given a route.
+      if (member.role === "sales") continue;
       const user = await userByEmail(ctx, member.email);
       if (!user) {
         if (member.role === "driver") pendingEmails.push(member.email);
@@ -87,5 +91,24 @@ export const listDrivers = query({
     pendingEmails.sort();
 
     return { drivers, pendingEmails };
+  },
+});
+
+/** The company's salespeople who have signed in, for the filter of the visits table. */
+export const listSalespeople = query({
+  args: {},
+  handler: async (ctx) => {
+    const { companyId } = await requireVisits(ctx, "office");
+    const members = await ctx.db
+      .query("members")
+      .withIndex("by_company", (q) => q.eq("companyId", companyId))
+      .collect();
+    const salespeople = [];
+    for (const member of members) {
+      if (member.role !== "sales") continue;
+      const user = await userByEmail(ctx, member.email);
+      if (user) salespeople.push({ _id: user._id, name: displayName(user) });
+    }
+    return salespeople.sort((a, b) => a.name.localeCompare(b.name, "es"));
   },
 });

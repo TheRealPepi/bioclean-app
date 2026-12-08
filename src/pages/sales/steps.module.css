@@ -1,0 +1,59 @@
+/* What the visit wizard adds to the delivery wizard's steps (../driver/steps.module.css). */
+
+.fields {
+  display: grid;
+  gap: 20px;
+}
+
+.field {
+  display: grid;
+  gap: 8px;
+}
+
+.field :global(.label) {
+  margin-bottom: 0;
+}
+
+/* Answers to tap instead of typing. */
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.chip {
+  min-height: 46px;
+  padding: 0 16px;
+  border: 2px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.chip:hover {
+  border-color: var(--green-700);
+}
+
+.chip[aria-checked="true"] {
+  border-color: var(--green-700);
+  background: var(--green-50);
+  color: var(--green-900);
+}
+
+.day {
+  margin: 0;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.remove {
+  justify-self: start;
+  padding: 6px 0;
+  border: 0;
+  background: transparent;
+  color: var(--danger);
+  font-size: 15px;
+  font-weight: 600;
+}

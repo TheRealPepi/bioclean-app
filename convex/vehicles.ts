@@ -1,7 +1,7 @@
 import { ConvexError, v } from "convex/values";
 import type { Id } from "./_generated/dataModel";
 import { mutation, query, type QueryCtx } from "./_generated/server";
-import { getOwned, requireOffice, requireUser } from "./lib/access";
+import { getOwned, requireDelivery, requireOffice } from "./lib/access";
 import { cleanName, normalizeKey } from "./lib/text";
 
 const vehicleNamed = (ctx: QueryCtx, companyId: Id<"companies">, key: string) =>
@@ -16,7 +16,7 @@ const vehicleNamed = (ctx: QueryCtx, companyId: Id<"companies">, key: string) =>
 export const list = query({
   args: {},
   handler: async (ctx) => {
-    const { companyId } = await requireUser(ctx);
+    const { companyId } = await requireDelivery(ctx);
     const vehicles = await ctx.db
       .query("vehicles")
       .withIndex("by_company_normalized", (q) => q.eq("companyId", companyId))

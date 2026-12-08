@@ -24,11 +24,12 @@ const TENANT_TABLES = [
   "routes",
   "reminders",
   "members",
+  "visits",
   "companySecrets",
   "companies",
 ];
 
-const GUARD = /await require(User|Office|Admin)\(ctx|await getViewer\(ctx\)|\/\/ guard:/;
+const GUARD = /await require(User|Office|Admin|Delivery|Visits)\(ctx|await getViewer\(ctx\)|\/\/ guard:/;
 
 test("there are function modules to check", () => {
   expect(modules.map(([path]) => path).sort()).toEqual(

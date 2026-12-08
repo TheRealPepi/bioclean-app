@@ -55,7 +55,13 @@ test("a profile stored before companies existed still opens the driver's app", (
     memberRole: "driver",
     can: ["deliver"],
     // The only company there was, in its zone; its name comes with the next connection.
-    company: { _id: "", name: "", timeZone: "America/Cancun", phoneCountryCode: "52", serviceArea: null },
+    company: {
+      _id: "",
+      name: "",
+      timeZone: "America/Cancun",
+      phoneCountryCode: "52",
+      serviceArea: null,
+    },
   });
   // The same profile from the version in between, stored before its company was set up.
   expect(upgradeCachedMe({ ...old, memberRole: null, can: [], company: null })).toMatchObject({
@@ -70,4 +76,9 @@ test("anything else on the phone is not a profile", () => {
   expect(upgradeCachedMe({ name: "Chofer Uno", role: "driver" })).toBeNull();
   // The office never works without signal.
   expect(upgradeCachedMe({ _id: "user2", name: "Oficina", role: "admin" })).toBeNull();
+});
+
+test("a salesperson's stored profile opens their app", () => {
+  const sales = { ...DRIVER, role: null, memberRole: "sales", can: ["visit"] };
+  expect(upgradeCachedMe(sales)).toMatchObject({ memberRole: "sales", can: ["visit"], company: COMPANY });
 });

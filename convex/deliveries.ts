@@ -7,8 +7,8 @@ import {
   displayName,
   getCompany,
   getOwned,
+  requireDelivery,
   requireOffice,
-  requireUser,
 } from "./lib/access";
 import { dueDateFor } from "./lib/due";
 import { distanceMeters, SAME_PLACE_METERS } from "./lib/geo";
@@ -21,7 +21,7 @@ const deliveredAt = (d: Doc<"deliveries">) => d.deliveredAt ?? d._creationTime;
 export const generateUploadUrl = mutation({
   args: {},
   handler: async (ctx) => {
-    await requireUser(ctx);
+    await requireDelivery(ctx);
     return await ctx.storage.generateUploadUrl();
   },
 });
@@ -101,7 +101,7 @@ export const create = mutation({
     clientRequestId: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
-    const { user, companyId } = await requireUser(ctx);
+    const { user, companyId } = await requireDelivery(ctx);
 
     // A retry of an upload whose response got lost: it's already saved. Only
     // the driver's own upload counts, so nobody learns another delivery's id
@@ -238,6 +238,8 @@ export const create = mutation({
       deliveryCount: client.deliveryCount + 1,
       lastDeliveryAt: Math.max(client.lastDeliveryAt ?? 0, when),
       ...(client.location ? {} : { location: args.location }),
+      // Delivered to: no longer just a salesperson's prospect.
+      prospect: undefined,
     });
 
     return id;
@@ -288,7 +290,7 @@ export const backfillDeliveredAt = internalMutation({
 export const findByInvoice = query({
   args: { invoiceNumber: v.string() },
   handler: async (ctx, args) => {
-    const { companyId } = await requireUser(ctx);
+    const { companyId } = await requireDelivery(ctx);
     const invoiceNumber = cleanInvoice(args.invoiceNumber);
     if (!invoiceNumber) return null;
     const [existing] = await deliveriesWithInvoice(ctx, companyId, invoiceNumber);
@@ -306,7 +308,7 @@ export const findByInvoice = query({
 export const findByInvoices = query({
   args: { numbers: v.array(v.string()) },
   handler: async (ctx, args) => {
-    const { companyId } = await requireUser(ctx);
+    const { companyId } = await requireDelivery(ctx);
     const numbers = [...new Set(args.numbers.map(cleanInvoice).filter(Boolean))].slice(0, 50);
     return await Promise.all(
       numbers.map(async (number) => {
@@ -330,7 +332,7 @@ export const findByInvoices = query({
 export const listMine = query({
   args: { since: v.number() },
   handler: async (ctx, { since }) => {
-    const { user, companyId } = await requireUser(ctx);
+    const { user, companyId } = await requireDelivery(ctx);
     const deliveries = await ctx.db
       .query("deliveries")
       .withIndex("by_company_driver", (q) =>
@@ -383,7 +385,7 @@ export const list = query({
 export const get = query({
   args: { id: v.string() },
   handler: async (ctx, args) => {
-    const { user, role, companyId } = await requireUser(ctx);
+    const { user, role, companyId } = await requireDelivery(ctx);
     // Still called `isAdmin` in the result, for app versions from before the office role.
     const isAdmin = capabilitiesFor(role).includes("office");
     const delivery = await getOwned(ctx, companyId, ctx.db.normalizeId("deliveries", args.id));

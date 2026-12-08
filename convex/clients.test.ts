@@ -1,7 +1,8 @@
 // @vitest-environment edge-runtime
 import { expect, test } from "vitest";
 import { api } from "./_generated/api";
-import { FAR, HERE, setup } from "./test.setup";
+import type { Id } from "./_generated/dataModel";
+import { FAR, HERE, setup, setupVisits } from "./test.setup";
 
 test("the same client typed with different accents, case or spacing is one client", async () => {
   const { t, asDriver, deliveryArgs } = await setup();
@@ -167,4 +168,43 @@ test("reminder settings are checked before they're saved", async () => {
     "name",
   ]);
   await expect(asDriver.query(api.clients.listAdmin, {})).rejects.toThrow("Solo el administrador");
+});
+
+test("renaming or merging a client carries its visits, and a prospect merged into a client is one", async () => {
+  const { t, asAdmin, asDriver, asSales, visitArgs, deliveryArgs } = await setupVisits();
+  const visitOf = async (clientName: string) => {
+    const id = await asSales.mutation(api.visits.report, await visitArgs({ clientName }));
+    const visit = (await t.run(async (ctx) => await ctx.db.get(id)))!;
+    // A visit with its report always has its client.
+    return { ...visit, clientId: visit.clientId! };
+  };
+  const row = <Table extends "clients" | "visits">(id: Id<Table>) =>
+    t.run(async (ctx) => await ctx.db.get(id));
+
+  const first = await visitOf("Hotel Nuevo");
+  await asAdmin.mutation(api.clients.rename, { clientId: first.clientId, name: "Hotel Nuevo Centro" });
+  expect((await row(first._id))!.clientName).toBe("HOTEL NUEVO CENTRO");
+
+  // Two prospects that are the same place stay a prospect.
+  const second = await visitOf("Hotel Nvo Centro");
+  await asAdmin.mutation(api.clients.merge, { fromId: second.clientId, intoId: first.clientId });
+  expect(await row(second._id)).toMatchObject({ clientId: first.clientId, clientName: "HOTEL NUEVO CENTRO" });
+  expect(await row(second.clientId)).toBeNull();
+  expect((await row(first.clientId))!.prospect).toBe(true);
+
+  // Merged with a client the drivers already deliver to (either way round), it's a client.
+  const deliveryId = await asDriver.mutation(
+    api.deliveries.create,
+    await deliveryArgs({ clientName: "Hotel Centro" }),
+  );
+  const clientId = (await t.run(async (ctx) => await ctx.db.get(deliveryId)))!.clientId;
+  await asAdmin.mutation(api.clients.merge, { fromId: clientId, intoId: first.clientId });
+  expect(await row(first.clientId)).toMatchObject({ name: "HOTEL NUEVO CENTRO", deliveryCount: 1 });
+  expect((await row(first.clientId))!.prospect).toBeUndefined();
+  expect((await asDriver.query(api.clients.list, {})).map((c) => c.name)).toEqual(["HOTEL NUEVO CENTRO"]);
+
+  const third = await visitOf("Tienda Sol");
+  await asAdmin.mutation(api.clients.merge, { fromId: third.clientId, intoId: first.clientId });
+  expect((await row(first.clientId))!.prospect).toBeUndefined();
+  expect(await row(third._id)).toMatchObject({ clientId: first.clientId, clientName: "HOTEL NUEVO CENTRO" });
 });

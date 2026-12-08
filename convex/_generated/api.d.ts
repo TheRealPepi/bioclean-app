@@ -22,12 +22,14 @@ import type * as lib_reminderEmail from "../lib/reminderEmail.js";
 import type * as lib_routes from "../lib/routes.js";
 import type * as lib_sender from "../lib/sender.js";
 import type * as lib_text from "../lib/text.js";
+import type * as lib_visits from "../lib/visits.js";
 import type * as members from "../members.js";
 import type * as reminders from "../reminders.js";
 import type * as routes from "../routes.js";
 import type * as settings from "../settings.js";
 import type * as users from "../users.js";
 import type * as vehicles from "../vehicles.js";
+import type * as visits from "../visits.js";
 
 import type {
   ApiFromModules,
@@ -50,12 +52,14 @@ declare const fullApi: ApiFromModules<{
   "lib/routes": typeof lib_routes;
   "lib/sender": typeof lib_sender;
   "lib/text": typeof lib_text;
+  "lib/visits": typeof lib_visits;
   members: typeof members;
   reminders: typeof reminders;
   routes: typeof routes;
   settings: typeof settings;
   users: typeof users;
   vehicles: typeof vehicles;
+  visits: typeof visits;
 }>;
 
 /**

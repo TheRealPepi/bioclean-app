@@ -16,11 +16,14 @@ export function ClientCombobox({
   offline,
   value,
   onChange,
+  newHint = "Cliente nuevo · se guardará para la próxima entrega",
 }: {
   clients: Client[] | undefined;
   offline: boolean;
   value: ClientValue;
   onChange: (value: ClientValue) => void;
+  /** Shown under a name that isn't a saved client yet. */
+  newHint?: string;
 }) {
   const [query, setQuery] = useState("");
   const key = normalizeKey(query);
@@ -38,7 +41,7 @@ export function ClientCombobox({
         <div>
           <div className={styles.selectedName}>{value.clientName}</div>
           <div className={styles.selectedHint}>
-            {value.clientId ? "Cliente existente" : "Cliente nuevo · se guardará para la próxima entrega"}
+            {value.clientId ? "Cliente existente" : newHint}
           </div>
         </div>
         <button

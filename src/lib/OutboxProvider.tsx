@@ -20,18 +20,14 @@ import {
   itemInvoices,
   listOutbox,
   outboxItemFromDraft,
-  photoBytes,
   PhotoReadError,
   removeFromOutbox,
   updateOutboxItem,
   type OutboxItem,
   type StoredPhoto,
 } from "./outbox";
+import { RETRY_INTERVAL_MS, UploadNetworkError, uploadStoredPhoto, withSyncLock } from "./sync";
 import { useOnline } from "./useOnline";
-
-// A photo is a few hundred KB; on a weak signal give up after a minute and retry later.
-const UPLOAD_TIMEOUT_MS = 60_000;
-const RETRY_INTERVAL_MS = 30_000;
 
 type Outbox = {
   /** Deliveries saved on this phone and not uploaded yet, oldest first. */
@@ -49,19 +45,6 @@ const OutboxContext = createContext<Outbox | null>(null);
 /** The driver's outbox; null for admins. */
 export function useOutbox(): Outbox | null {
   return useContext(OutboxContext);
-}
-
-/**
- * The photo upload request failed (no signal, timeout). Convex mutations never
- * fail for lack of signal (they wait and retry by themselves), so this is the
- * only error that means "try again later"; any other one is a server rejection.
- */
-class UploadNetworkError extends Error {}
-
-/** Only one tab uploads at a time (locks are missing on old browsers; then it's per tab). */
-async function withSyncLock(fn: () => Promise<void>): Promise<void> {
-  if (navigator.locks) await navigator.locks.request("bioclean-sync", fn);
-  else await fn();
 }
 
 export function OutboxProvider({ me, children }: { me: Me; children: ReactNode }) {
@@ -96,33 +79,7 @@ export function OutboxProvider({ me, children }: { me: Me; children: ReactNode }
   }, [refresh]);
 
   const uploadPhoto = useCallback(
-    async (photo: StoredPhoto): Promise<Id<"_storage">> => {
-      // Read before the request, so an unreadable photo isn't mistaken for no signal.
-      const { bytes, type } = await photoBytes(photo);
-      const url = await generateUploadUrl();
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), UPLOAD_TIMEOUT_MS);
-      const networkError = (e: unknown) => {
-        throw new UploadNetworkError(String(e));
-      };
-      try {
-        const response = await fetch(url, {
-          method: "POST",
-          headers: { "Content-Type": type },
-          body: bytes,
-          signal: controller.signal,
-        }).catch(networkError);
-        // A 5xx is a server hiccup worth retrying; a 4xx will fail every time.
-        if (response.status >= 500) throw new UploadNetworkError(`Upload failed: ${response.status}`);
-        if (!response.ok) throw new Error(`Upload failed: ${response.status}`);
-        const { storageId } = (await response.json().catch(networkError)) as {
-          storageId: Id<"_storage">;
-        };
-        return storageId;
-      } finally {
-        clearTimeout(timer);
-      }
-    },
+    (photo: StoredPhoto): Promise<Id<"_storage">> => uploadStoredPhoto(photo, generateUploadUrl),
     [generateUploadUrl],
   );
 

@@ -10,6 +10,8 @@ import { clearCache, readCache, writeCache } from "./lib/offlineCache";
 import { OutboxProvider } from "./lib/OutboxProvider";
 import { useClientList } from "./lib/useClientList";
 import { useVehicleList } from "./lib/useVehicleList";
+import { useVisitClientList } from "./lib/useVisitClientList";
+import { VisitsOutboxProvider } from "./lib/VisitsOutboxProvider";
 import { AdminLayout } from "./pages/admin/AdminLayout";
 import { ClientsPage } from "./pages/admin/ClientsPage";
 import { DeliveriesPage } from "./pages/admin/DeliveriesPage";
@@ -20,6 +22,7 @@ import { ReminderSettingsPage } from "./pages/admin/settings/ReminderSettingsPag
 import { SettingsLayout } from "./pages/admin/settings/SettingsLayout";
 import { UsersPage } from "./pages/admin/settings/UsersPage";
 import { VehiclesPage } from "./pages/admin/VehiclesPage";
+import { VisitsPage } from "./pages/admin/VisitsPage";
 import { DeliveryPage } from "./pages/DeliveryPage";
 import { DriverHomePage } from "./pages/driver/DriverHomePage";
 import { DriverLayout } from "./pages/driver/DriverLayout";
@@ -28,6 +31,11 @@ import { CreateCompanyPage } from "./pages/login/CreateCompanyPage";
 import { LoginPage } from "./pages/login/LoginPage";
 import { NoAccessPage } from "./pages/login/NoAccessPage";
 import { UpdateAppPage } from "./pages/login/UpdateAppPage";
+import { SalesHomePage } from "./pages/sales/SalesHomePage";
+import { SalesLayout } from "./pages/sales/SalesLayout";
+import { CheckInWizard } from "./pages/sales/CheckInWizard";
+import { VisitWizard } from "./pages/sales/VisitWizard";
+import { VisitPage } from "./pages/VisitPage";
 
 // Loaded on demand: it brings the map library, which drivers never need.
 const RouteBuilderPage = lazy(() =>
@@ -51,17 +59,20 @@ export default function App() {
   const result = useQuery(api.users.me, isAuthenticated ? {} : "skip");
 
   // Without signal the server can't confirm the session, so `isLoading` never
-  // ends. A driver who was signed in on this phone then gets the app with the
-  // last known profile (the session itself stays stored; see Convex Auth).
+  // ends. A driver or a salesperson who was signed in on this phone then gets
+  // the app with the last known profile (the session itself stays stored; see
+  // Convex Auth).
   const cachedMe = useMemo(() => upgradeCachedMe(readCache("me")), []);
   useEffect(() => {
     if (result === undefined) return;
     const member = memberFrom(result);
     const stored = readCache<{ company?: { _id?: string } | null }>("me")?.company?._id;
-    // What the phone keeps is one driver's view of one company: anything else
-    // (no access any more, another role, another company) starts clean.
-    if (!member?.can.includes("deliver") || (stored && stored !== member.company._id)) clearCache();
-    if (member?.can.includes("deliver")) writeCache("me", result);
+    // What the phone keeps is the view of one company of someone who works
+    // away from the signal: anything else (no access any more, an office role,
+    // another company) starts clean.
+    const inTheField = member?.can.some((c) => c === "deliver" || c === "visit") ?? false;
+    if (!inTheField || (stored && stored !== member?.company._id)) clearCache();
+    if (inTheField) writeCache("me", result);
   }, [result]);
   useEffect(() => {
     if (!isLoading && !isAuthenticated) clearCache();
@@ -72,7 +83,11 @@ export default function App() {
       token !== null && cachedMe && tokenUserId(token) === cachedMe._id ? cachedMe : null;
     if (!offlineMe) return <FullScreenSpinner />;
     setTimeZone(offlineMe.company.timeZone);
-    return <DriverApp me={offlineMe} />;
+    return offlineMe.memberRole === "sales" ? (
+      <SalesApp me={offlineMe} />
+    ) : (
+      <DriverApp me={offlineMe} />
+    );
   }
   if (!isAuthenticated) return <LoginPage />;
 
@@ -94,6 +109,8 @@ export default function App() {
       return <OfficeApp me={me} />;
     case "driver":
       return <DriverApp me={me} />;
+    case "sales":
+      return <SalesApp me={me} />;
     default:
       // A role added after this copy of the app was installed.
       me.memberRole satisfies never;
@@ -111,6 +128,8 @@ function OfficeApp({ me }: { me: Me }) {
       <Route element={<AdminLayout me={me} />}>
         <Route path="entregas" element={<DeliveriesPage />} />
         <Route path="entregas/:id" element={<DeliveryPage />} />
+        <Route path="visitas" element={<VisitsPage />} />
+        <Route path="visitas/:id" element={<VisitPage home="/visitas" />} />
         <Route path="rutas" element={<RoutesPage />} />
         {["rutas/nueva", "rutas/:routeId/editar"].map((path) => (
           <Route
@@ -155,5 +174,22 @@ function DriverApp({ me }: { me: Me }) {
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </OutboxProvider>
+  );
+}
+
+function SalesApp({ me }: { me: Me }) {
+  const clientList = useVisitClientList();
+  return (
+    <VisitsOutboxProvider me={me}>
+      <Routes key={me.company.timeZone}>
+        <Route path="visita/nueva" element={<CheckInWizard clients={clientList.clients} />} />
+        <Route path="visita" element={<VisitWizard me={me} />} />
+        <Route element={<SalesLayout me={me} />}>
+          <Route index element={<SalesHomePage me={me} clientList={clientList} />} />
+          <Route path="visitas/:id" element={<VisitPage home="/" />} />
+        </Route>
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+    </VisitsOutboxProvider>
   );
 }

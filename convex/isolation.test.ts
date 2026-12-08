@@ -3,24 +3,37 @@ import { expect, test } from "vitest";
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { isoDate, shiftDays } from "./lib/dates";
-import { DRIVER_EMAIL, FAR, HERE, setup } from "./test.setup";
+import { DRIVER_EMAIL, FAR, HERE, setupVisits } from "./test.setup";
 
 // Two companies that use the app the same way: the same client name, factura
-// number and vehicle name. Nothing one of them does can show or change what
-// belongs to the other.
+// number and vehicle name, and a salesperson visiting that client. Nothing one
+// of them does can show or change what belongs to the other.
 
 const ANY_TIME = { from: 0, to: Number.MAX_SAFE_INTEGER };
-const TABLES = ["clients", "vehicles", "deliveries", "invoiceNumbers", "routes", "reminders", "members"] as const;
+const TABLES = [
+  "clients",
+  "vehicles",
+  "deliveries",
+  "invoiceNumbers",
+  "routes",
+  "reminders",
+  "members",
+  "visits",
+] as const;
 
 async function setupTwoCompanies() {
-  const base = await setup();
-  const { t, companyId, otherCompanyId, driverId, rivalDriverId, deliveryArgs } = base;
-  const { asAdmin, asDriver, asRivalAdmin, asRivalDriver } = base;
+  const base = await setupVisits();
+  const { t, companyId, otherCompanyId, driverId, rivalDriverId, deliveryArgs, visitArgs } = base;
+  const { asAdmin, asDriver, asSales, asRivalAdmin, asRivalDriver, asRivalSales } = base;
 
-  /** A vehicle, a credit delivery to "Hotel Cozumel", a route to it and a reminder in its log. */
+  /**
+   * A vehicle, a credit delivery to "Hotel Cozumel", a route to it, a reminder
+   * in its log and a salesperson's visit to it.
+   */
   const work = async (
     office: typeof asAdmin,
     driver: typeof asDriver,
+    sales: typeof asSales,
     ids: { companyId: Id<"companies">; driverId: Id<"users"> },
   ) => {
     const vehicleId = await office.mutation(api.vehicles.create, { name: "Camioneta 1" });
@@ -52,11 +65,15 @@ async function setupTwoCompanies() {
       deliveryIds: [deliveryId],
       invoiceNumbers: ["F-1"],
     });
-    return { companyId: ids.companyId, vehicleId, deliveryId, clientId, routeId };
+    const visitId = await sales.mutation(
+      api.visits.report,
+      await visitArgs({ clientId, clientRequestId: "phone-1" }),
+    );
+    return { companyId: ids.companyId, vehicleId, deliveryId, clientId, routeId, visitId };
   };
 
-  const ours = await work(asAdmin, asDriver, { companyId, driverId });
-  const theirs = await work(asRivalAdmin, asRivalDriver, {
+  const ours = await work(asAdmin, asDriver, asSales, { companyId, driverId });
+  const theirs = await work(asRivalAdmin, asRivalDriver, asRivalSales, {
     companyId: otherCompanyId,
     driverId: rivalDriverId,
   });
@@ -75,10 +92,11 @@ async function setupTwoCompanies() {
 }
 
 test("two companies with the same client, factura and vehicle names each see only their own", async () => {
-  const { asAdmin, asDriver, asRivalAdmin, asRivalDriver, ours, theirs, everythingOf, companyId, otherCompanyId } =
-    await setupTwoCompanies();
+  const base = await setupTwoCompanies();
+  const { asAdmin, asDriver, asSales, asRivalAdmin, asRivalDriver, asRivalSales } = base;
+  const { ours, theirs, everythingOf, companyId, otherCompanyId } = base;
 
-  const seenBy = async (office: typeof asAdmin, driver: typeof asDriver) => ({
+  const seenBy = async (office: typeof asAdmin, driver: typeof asDriver, sales: typeof asSales) => ({
     clients: (await driver.query(api.clients.list, {})).map((c) => c._id),
     clientsAdmin: (await office.query(api.clients.listAdmin, {})).map((c) => c._id),
     vehicles: (await driver.query(api.vehicles.list, {})).map((v) => v._id),
@@ -88,9 +106,13 @@ test("two companies with the same client, factura and vehicle names each see onl
     myRoutes: (await driver.query(api.routes.listMine, {})).map((r) => r._id),
     drivers: (await office.query(api.users.listDrivers, {})).drivers.map((d) => d.name),
     reminders: await office.query(api.reminders.listForClient, { clientId: ours.clientId }),
+    visits: (await office.query(api.visits.list, ANY_TIME)).map((v) => v._id),
+    myVisits: (await sales.query(api.visits.listMine, {})).map((v) => v._id),
+    visitClients: (await sales.query(api.clients.listForVisits, {})).map((c) => c._id),
+    salespeople: (await office.query(api.users.listSalespeople, {})).map((s) => s.name),
   });
 
-  expect(await seenBy(asAdmin, asDriver)).toMatchObject({
+  expect(await seenBy(asAdmin, asDriver, asSales)).toMatchObject({
     clients: [ours.clientId],
     clientsAdmin: [ours.clientId],
     vehicles: [ours.vehicleId],
@@ -100,8 +122,12 @@ test("two companies with the same client, factura and vehicle names each see onl
     myRoutes: [ours.routeId],
     drivers: ["Chofer Dos", "Chofer Uno"],
     reminders: [{ to: "pagos@hotel.mx" }],
+    visits: [ours.visitId],
+    myVisits: [ours.visitId],
+    visitClients: [ours.clientId],
+    salespeople: ["Vendedor Dos", "Vendedora Uno"],
   });
-  expect(await seenBy(asRivalAdmin, asRivalDriver)).toEqual({
+  expect(await seenBy(asRivalAdmin, asRivalDriver, asRivalSales)).toEqual({
     clients: [theirs.clientId],
     clientsAdmin: [theirs.clientId],
     vehicles: [theirs.vehicleId],
@@ -112,6 +138,10 @@ test("two companies with the same client, factura and vehicle names each see onl
     drivers: ["Chofer Rival"],
     // Our client's reminder log, asked by them.
     reminders: [],
+    visits: [theirs.visitId],
+    myVisits: [theirs.visitId],
+    visitClients: [theirs.clientId],
+    salespeople: ["Vendedor Rival"],
   });
 
   // The same factura number in the other company isn't a repeat, and the
@@ -126,23 +156,29 @@ test("two companies with the same client, factura and vehicle names each see onl
   // Each company's rows carry its id, the vehicle and client included.
   const mine = await everythingOf(companyId);
   const others = await everythingOf(otherCompanyId);
-  for (const table of ["clients", "vehicles", "deliveries", "invoiceNumbers", "routes", "reminders"]) {
+  for (const table of ["clients", "vehicles", "deliveries", "invoiceNumbers", "routes", "reminders", "visits"]) {
     expect(mine[table], table).toHaveLength(1);
     expect(others[table], table).toHaveLength(1);
   }
 });
 
 test("another company's ids behave like ones that don't exist, and nothing of ours changes", async () => {
-  const { t, asAdmin, asRivalAdmin, asRivalDriver, driverId, ours, theirs, everythingOf, deliveryArgs } =
-    await setupTwoCompanies();
+  const base = await setupTwoCompanies();
+  const { t, asAdmin, asRivalAdmin, asRivalDriver, asRivalSales, driverId, ours, theirs } = base;
+  const { everythingOf, deliveryArgs, visitArgs, arrivalArgs } = base;
   const { companyId } = ours;
   const ourMember = (await asAdmin.query(api.members.list, {})).find((m) => m.email === DRIVER_EMAIL)!;
+  // One of our salespeople is at a client's right now: someone else arriving
+  // somewhere must not end that visit.
+  await base.asSales.mutation(api.visits.record, arrivalArgs({ clientRequestId: "phone-3" }));
   const before = await everythingOf(companyId);
   const rival = asRivalAdmin;
 
   // Reading.
   expect(await rival.query(api.deliveries.get, { id: ours.deliveryId })).toBeNull();
   expect(await asRivalDriver.query(api.deliveries.get, { id: ours.deliveryId })).toBeNull();
+  expect(await rival.query(api.visits.get, { id: ours.visitId })).toBeNull();
+  expect(await asRivalSales.query(api.visits.get, { id: ours.visitId })).toBeNull();
   expect(await rival.query(api.reminders.listForClient, { clientId: ours.clientId })).toEqual([]);
 
   // Clients.
@@ -246,6 +282,31 @@ test("another company's ids behave like ones that don't exist, and nothing of ou
     driverName: "Chofer Rival",
   });
   expect((await t.run(async (ctx) => await ctx.db.get(saved)))!.vehicleId).toBeUndefined();
+
+  // The same for a salesperson's phone: our client's id and our request id.
+  expect(
+    await asRivalSales.mutation(
+      api.visits.report,
+      await visitArgs({ clientId: ours.clientId, clientRequestId: "phone-1" }),
+    ),
+  ).toBe(theirs.visitId);
+  const visit = await asRivalSales.mutation(
+    api.visits.report,
+    await visitArgs({ clientId: ours.clientId, clientRequestId: "phone-2", result: "pedido", orderAmount: 900 }),
+  );
+  expect(await t.run(async (ctx) => await ctx.db.get(visit))).toMatchObject({
+    companyId: theirs.companyId,
+    clientId: theirs.clientId,
+    salespersonName: "Vendedor Rival",
+  });
+  // Arriving at our client: the visit keeps the name they typed, not our client.
+  const arrived = await asRivalSales.mutation(
+    api.visits.record,
+    arrivalArgs({ clientRequestId: "phone-3", clientId: ours.clientId, clientName: "Hotel Suyo" }),
+  );
+  const arrival = (await t.run(async (ctx) => await ctx.db.get(arrived)))!;
+  expect(arrival).toMatchObject({ companyId: theirs.companyId, clientName: "HOTEL SUYO" });
+  expect(arrival.clientId).toBeUndefined();
   expect(await everythingOf(companyId)).toEqual(before);
 });
 

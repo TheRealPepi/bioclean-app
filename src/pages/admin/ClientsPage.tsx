@@ -95,6 +95,14 @@ export function ClientsPage() {
                       <Link className={styles.clientLink} to={deliveriesLink(client.name)}>
                         {client.name}
                       </Link>
+                      {client.prospect && (
+                        <span
+                          className={styles.tag}
+                          title="Lo agregó un vendedor en una visita. Los choferes no lo ven hasta su primer pedido o entrega."
+                        >
+                          Prospecto
+                        </span>
+                      )}
                     </td>
                     <td className={styles.num}>{client.deliveryCount}</td>
                     <td className={`${styles.muted} ${styles.hideMobile}`}>

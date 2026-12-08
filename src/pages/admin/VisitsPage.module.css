@@ -1,0 +1,134 @@
+/* The table of visits. Filters, chips and toolbar are the deliveries' (DeliveriesPage.module.css). */
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.table th {
+  padding: 12px 14px;
+  background: var(--surface-muted);
+  border-bottom: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+  text-align: left;
+}
+
+.table td {
+  padding: 14px;
+  border-bottom: 1px solid var(--border);
+  font-size: 15px;
+}
+
+.table tbody tr {
+  cursor: pointer;
+  transition: background 0.1s;
+}
+
+.table tbody tr:hover,
+.table tbody tr:focus-visible {
+  background: var(--green-50);
+  outline: none;
+}
+
+.table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.date,
+.seller,
+.type,
+.duration {
+  white-space: nowrap;
+}
+
+.client {
+  font-weight: 700;
+}
+
+/* A second line in a cell: who they spoke with, the amount, the next step. */
+.sub {
+  display: block;
+  max-width: 240px;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 400;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.amount {
+  display: block;
+  margin-top: 4px;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.none {
+  color: var(--muted);
+}
+
+/* Phones: each row becomes a compact card. */
+@media (max-width: 640px) {
+  .table thead {
+    display: none;
+  }
+
+  .table tbody tr {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    grid-template-areas:
+      "client client"
+      "type result"
+      "date followUp";
+    gap: 2px 12px;
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .table td {
+    padding: 0;
+    border: 0;
+  }
+
+  .client {
+    grid-area: client;
+    margin-bottom: 2px;
+  }
+
+  .type {
+    grid-area: type;
+    font-size: 14px;
+    color: var(--muted);
+  }
+
+  .seller,
+  .duration {
+    display: none;
+  }
+
+  .date {
+    grid-area: date;
+    font-size: 14px;
+    color: var(--muted);
+  }
+
+  .result {
+    grid-area: result;
+    justify-self: end;
+    text-align: right;
+  }
+
+  .followUp {
+    grid-area: followUp;
+    justify-self: end;
+    font-size: 14px;
+    color: var(--muted);
+  }
+
+  .followUp .sub {
+    display: none;
+  }
+}

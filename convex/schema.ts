@@ -74,6 +74,38 @@ export const memberRole = v.union(
   v.literal("admin"),
   v.literal("office"),
   v.literal("driver"),
+  v.literal("sales"),
+);
+
+/** Who the salesperson went to see. */
+export const visitType = v.union(
+  v.literal("prospecto"),
+  v.literal("cliente_actual"),
+  v.literal("cliente_inactivo"),
+);
+
+/**
+ * How a visit ended:
+ * - pedido: took an order (with its amount).
+ * - cotizacion: they asked for a quote.
+ * - muestra: a sample was left.
+ * - volver: visit again.
+ * - no_interesado: not interested (with the reason).
+ */
+export const visitResult = v.union(
+  v.literal("pedido"),
+  v.literal("cotizacion"),
+  v.literal("muestra"),
+  v.literal("volver"),
+  v.literal("no_interesado"),
+);
+
+/** Why they weren't interested. */
+export const visitRejection = v.union(
+  v.literal("precio"),
+  v.literal("proveedor"),
+  v.literal("no_decide"),
+  v.literal("otro"),
 );
 
 /** Where a company delivers: address search stays inside `bounds`, maps open on `center`. */
@@ -186,6 +218,9 @@ export default defineSchema({
     // Days between the delivery and the payment deadline of a "credito" delivery.
     creditDays: v.optional(v.number()),
     notifyBy: v.optional(notifyChannel),
+    // Added by a salesperson and never delivered to nor sold to yet: drivers
+    // don't see it. Not set = a client.
+    prospect: v.optional(v.boolean()),
   })
     .index("by_company_normalized", ["companyId", "normalizedName"]),
 
@@ -296,4 +331,71 @@ export default defineSchema({
   })
     .index("by_client", ["clientId"])
     .index("by_company", ["companyId"]),
+
+  // A salesperson's visit to a client or prospect. It is created when they
+  // confirm they arrived and then only gains facts: the departure ("Terminar visita"), the report
+  // (who they saw and how it went) or a discard. A fact, once saved, never
+  // changes; what the visit is at any moment (`visitStatus`) is worked out
+  // from which facts it has.
+  visits: defineTable({
+    companyId,
+    salespersonId: v.id("users"),
+    salespersonName: v.string(),
+    // When they confirmed the arrival on the phone. Can be earlier than
+    // _creationTime if it was saved without signal and uploaded later.
+    arrivedAt: v.number(),
+    // GPS position taken on arriving, as proof they were there. The phone
+    // doesn't let them arrive without one; missing only if it was invalid.
+    location: v.optional(locationObj),
+    // When they tapped "Terminar visita", and where the phone was then (if it could tell).
+    leftAt: v.optional(v.number()),
+    leftLocation: v.optional(locationObj),
+    // Only ever `true`, and never with `leftAt`: they left without tapping
+    // "Terminar visita", so nobody knows when.
+    departureMissed: v.optional(v.boolean()),
+    // When the salesperson discarded it (a tap by mistake, nobody there…).
+    discardedAt: v.optional(v.number()),
+    // Who they said they were visiting when they arrived; the report then
+    // settles it (a new name becomes a prospect only then).
+    clientId: v.optional(v.id("clients")),
+    clientName: v.optional(v.string()),
+    type: v.optional(visitType),
+    // When they saved the report on the phone. Everything below is the report:
+    // set together with this, and never changed afterwards.
+    reportedAt: v.optional(v.number()),
+    // The storefront or its sign, taken with the camera during the visit.
+    storefrontPhotoId: v.optional(v.id("_storage")),
+    // The business card of who they spoke with, if they had one.
+    cardPhotoId: v.optional(v.id("_storage")),
+    contact: v.optional(
+      v.object({
+        name: v.string(),
+        // Their job ("Dueño", "Compras"…).
+        role: v.string(),
+        // Digits only, with country code and no "+", like a client's.
+        whatsapp: v.optional(v.string()),
+      }),
+    ),
+    result: v.optional(visitResult),
+    // Only with "pedido".
+    orderAmount: v.optional(v.number()),
+    // Only with "no_interesado".
+    rejectionReason: v.optional(visitRejection),
+    // What comes next and the day to do it ("YYYY-MM-DD", in the company's
+    // time). Both set, except with "no_interesado".
+    nextStep: v.optional(v.string()),
+    followUpOn: v.optional(v.string()),
+    // Random id generated on the phone on arriving: everything the phone later
+    // sends about the visit carries it, so it always lands on the same row.
+    clientRequestId: v.string(),
+  })
+    .index("by_company_arrived", ["companyId", "arrivedAt"])
+    .index("by_company_salesperson", ["companyId", "salespersonId", "arrivedAt"])
+    .index("by_company_request", ["companyId", "salespersonId", "clientRequestId"])
+    // Only read with a client id that was already checked to be the company's.
+    .index("by_client", ["clientId", "arrivedAt"])
+    // Not read yet: for the lists of follow-ups due (of the company, of one
+    // salesperson). Whoever reads them must skip the discarded visits.
+    .index("by_company_followup", ["companyId", "followUpOn"])
+    .index("by_company_salesperson_followup", ["companyId", "salespersonId", "followUpOn"]),
 });

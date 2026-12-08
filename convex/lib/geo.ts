@@ -19,6 +19,17 @@ export function distanceMeters(a: Point, b: Point): number {
   return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
 }
 
+/**
+ * Whether two GPS fixes are surely different places: further apart than a
+ * place is wide plus what either fix may be off by.
+ */
+export function isFarApart(
+  a: Point & { accuracy?: number },
+  b: Point & { accuracy?: number },
+): boolean {
+  return distanceMeters(a, b) > SAME_PLACE_METERS + (a.accuracy ?? 0) + (b.accuracy ?? 0);
+}
+
 /** A box in which every point is at most about `radiusKm` north, south, east or west of `center`. */
 export function boundsAround(center: Point, radiusKm: number) {
   const KM_PER_DEGREE = 111.32;
