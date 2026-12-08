@@ -188,6 +188,11 @@ test("another company's ids behave like ones that don't exist, and nothing of ou
   expect(await rival.query(api.visits.get, { id: ours.visitId })).toBeNull();
   expect(await asRivalSales.query(api.visits.get, { id: ours.visitId })).toBeNull();
   expect(await rival.query(api.reminders.listForClient, { clientId: ours.clientId })).toEqual([]);
+  expect(await rival.query(api.clients.get, { id: ours.clientId })).toBeNull();
+  // Asking for our client's deliveries and visits gets nothing, not theirs.
+  expect(await rival.query(api.deliveries.list, { ...ANY_TIME, clientId: ours.clientId })).toEqual([]);
+  expect(await rival.query(api.visits.list, { ...ANY_TIME, clientId: ours.clientId })).toEqual([]);
+  expect((await rival.query(api.clients.lastVisits, {})).map((v) => v.clientId)).toEqual([theirs.clientId]);
 
   // Clients.
   const gone = "El cliente ya no existe";
@@ -202,6 +207,18 @@ test("another company's ids behave like ones that don't exist, and nothing of ou
     }),
   ).rejects.toThrow(gone);
   await expect(rival.mutation(api.clients.clearLocation, { clientId: ours.clientId })).rejects.toThrow(gone);
+  await expect(
+    rival.mutation(api.clients.updateDetails, {
+      clientId: ours.clientId,
+      contactName: "Suyo",
+      phone: "",
+      address: "",
+      notes: "",
+    }),
+  ).rejects.toThrow(gone);
+  await expect(
+    rival.mutation(api.clients.setProspect, { clientId: ours.clientId, prospect: true }),
+  ).rejects.toThrow(gone);
   await expect(
     rival.mutation(api.clients.setLocation, { clientId: ours.clientId, location: FAR }),
   ).rejects.toThrow(gone);

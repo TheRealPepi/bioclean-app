@@ -225,6 +225,14 @@ export default defineSchema({
     // Added by a salesperson and never delivered to nor sold to yet: drivers
     // don't see it. Not set = a client.
     prospect: v.optional(v.boolean()),
+    // What the office keeps about the client on its page (`clients.updateDetails`).
+    // Office only, like the payment data: who to ask for and how to reach them.
+    contactName: v.optional(v.string()),
+    // Digits only, with country code and no "+", like `whatsapp`.
+    phone: v.optional(v.string()),
+    // As written: the saved `location` is what the maps use.
+    address: v.optional(v.string()),
+    notes: v.optional(v.string()),
   })
     .index("by_company_normalized", ["companyId", "normalizedName"]),
 

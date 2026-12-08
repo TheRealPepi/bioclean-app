@@ -9,7 +9,16 @@ import styles from "./RouteMap.module.css";
 import { Spinner } from "./Spinner";
 
 type Point = { lat: number; lng: number };
-export type MapClient = { id: string; name: string; location: Point };
+export type MapClient = {
+  id: string;
+  name: string;
+  location: Point;
+  /** Of its dot while it isn't a stop. Without one the dot is grey. */
+  color?: string;
+  /** Said after the name when the pointer is over it. */
+  note?: string;
+};
+const titled = (client: MapClient) => (client.note ? `${client.name} · ${client.note}` : client.name);
 
 // Shown until there's something to frame: the company's service area if it
 // has one, or else the whole country.
@@ -30,10 +39,11 @@ const PROBLEMS: Record<Exclude<Status, "loading" | "ready">, string> = {
 };
 
 /** A round badge centred on its point (Google anchors markers by their bottom edge by default). */
-function badge(text: string, className: string): HTMLElement {
+function badge(text: string, className: string, color?: string): HTMLElement {
   const element = document.createElement("div");
   element.className = className;
   element.textContent = text;
+  if (color) element.style.backgroundColor = color;
   return element;
 }
 const CENTRED = { anchorLeft: "-50%", anchorTop: "-50%" };
@@ -57,6 +67,7 @@ function quietly(detach: () => void) {
  * office sees who else is nearby.
  */
 export function RouteMap({
+  label = "Mapa de la ruta",
   defaultCenter,
   base,
   stops,
@@ -69,6 +80,8 @@ export function RouteMap({
   onToggle,
   onPick,
 }: {
+  /** What the map is, for whoever doesn't see it. */
+  label?: string;
   /** The centre of the company's service area. Only read when the map is created. */
   defaultCenter?: Point | null;
   base: Point | null;
@@ -151,8 +164,8 @@ export function RouteMap({
       const marker = new AdvancedMarkerElement({
         map,
         position: client.location,
-        content: badge("", styles.dot),
-        title: client.name,
+        content: badge("", styles.dot, client.color),
+        title: titled(client),
         gmpClickable: true,
         ...CENTRED,
       });
@@ -195,7 +208,7 @@ export function RouteMap({
         map,
         position: stop.location,
         content: badge(String(i + 1), styles.pin),
-        title: `${i + 1}. ${stop.name}`,
+        title: `${i + 1}. ${titled(stop)}`,
         gmpClickable: true,
         zIndex: 1000,
         ...CENTRED,
@@ -243,11 +256,15 @@ export function RouteMap({
     .sort()
     .join(",");
   const baseKey = base ? `${base.lat},${base.lng}` : "";
-  const hasClients = stops.length + others.length > 0;
+  // Once there were clients to frame, a filter that hides every dot (or brings
+  // them back) leaves the map where the office has it.
+  const [seenClients, setSeenClients] = useState(false);
+  if (!seenClients && stops.length + others.length > 0) setSeenClients(true);
   useEffect(() => {
     // While picking, the office is looking at one spot: don't zoom away from it.
     if (!map || handlers.current.picking) return;
     const framed = stops.length > 0 ? stops : others;
+    if (framed.length === 0 && seenClients) return;
     const points = [...framed.map((c) => c.location), ...(base ? [base] : [])];
     if (points.length === 0) return;
     if (points.length === 1) {
@@ -263,7 +280,7 @@ export function RouteMap({
       if ((map.getZoom() ?? 0) > MAX_FRAMED_ZOOM) map.setZoom(MAX_FRAMED_ZOOM);
     });
     return () => quietly(() => settled.remove());
-  }, [map, stopIds, baseKey, hasClients]);
+  }, [map, stopIds, baseKey, seenClients]);
 
   useEffect(() => {
     if (!map || !focus) return;
@@ -280,7 +297,7 @@ export function RouteMap({
     <div className={styles.frame}>
       {/* Google fills this element with its own markup, so React never changes it. */}
       {status !== "no-key" && (
-        <div ref={container} className={styles.map} role="application" aria-label="Mapa de la ruta" />
+        <div ref={container} className={styles.map} role="application" aria-label={label} />
       )}
       {status === "loading" && (
         <div className={styles.cover}>

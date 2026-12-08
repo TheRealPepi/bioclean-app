@@ -16,6 +16,23 @@
   font-size: 14px;
 }
 
+/* Under a name, in a list with little room. */
+.small {
+  gap: 5px;
+  padding: 1px 8px;
+  font-size: 12px;
+}
+
+/* Just the colour of a status, where there is no room for the badge. */
+.statusDot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--status-fg);
+}
+
 .dot {
   width: 7px;
   height: 7px;

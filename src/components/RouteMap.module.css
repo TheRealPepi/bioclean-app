@@ -68,12 +68,13 @@
   cursor: grab;
 }
 
-/* A client that isn't on the route. */
+/* A client that isn't on the route. Its colour, when it has one, is set on the element. */
 .dot {
-  width: 14px;
-  height: 14px;
-  border: 2px solid #6b7472;
+  width: 16px;
+  height: 16px;
+  border: 2px solid #fff;
   border-radius: 50%;
-  background: #fff;
+  background: #6b7472;
+  box-shadow: 0 1px 4px rgb(16 40 34 / 0.45);
   cursor: pointer;
 }

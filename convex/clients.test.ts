@@ -208,3 +208,217 @@ test("renaming or merging a client carries its visits, and a prospect merged int
   expect((await row(first.clientId))!.prospect).toBeUndefined();
   expect(await row(third._id)).toMatchObject({ clientId: first.clientId, clientName: "HOTEL NUEVO CENTRO" });
 });
+
+test("a client's page has its latest deliveries and visits, who the salespeople spoke with and what is pending", async () => {
+  const { t, asAdmin, asDriver, asSales, visitArgs, arrivalArgs, deliveryArgs } = await setupVisits();
+  const now = Date.now();
+  const HOUR = 60 * 60_000;
+
+  // Twelve deliveries, an hour apart: the page lists the ten newest.
+  let deliveryId = "" as Id<"deliveries">;
+  for (let i = 12; i >= 1; i--) {
+    deliveryId = await asDriver.mutation(
+      api.deliveries.create,
+      await deliveryArgs({ invoice: `F-${i}`, deliveredAt: now - i * HOUR }),
+    );
+  }
+  const { clientId } = (await t.run(async (ctx) => await ctx.db.get(deliveryId)))!;
+
+  // Ana twice (the same WhatsApp, written differently), then Luis; the last
+  // report is the one whose follow-up is pending.
+  const visit = (hoursAgo: number, overrides: Parameters<typeof visitArgs>[0]) =>
+    visitArgs({ clientId, arrivedAt: now - hoursAgo * HOUR, leftAt: now - hoursAgo * HOUR + 60_000, ...overrides });
+  await asSales.mutation(api.visits.report, await visit(30, {}));
+  await asSales.mutation(
+    api.visits.report,
+    await visit(20, { contact: { name: "Ana Lopez", role: "Gerente", whatsapp: "+52 987 123 4567" } }),
+  );
+  const lastReport = await asSales.mutation(
+    api.visits.report,
+    await visit(10, {
+      contact: { name: "Luis Pech", role: "Dueño", whatsapp: "987 765 4321" },
+      nextStep: "Llamar",
+    }),
+  );
+  // Still there: it counts, though it has no report. And one they cancelled, which doesn't.
+  const openVisit = await asSales.mutation(
+    api.visits.record,
+    arrivalArgs({ clientId, arrivedAt: now - 2 * HOUR }),
+  );
+  await asSales.mutation(
+    api.visits.record,
+    arrivalArgs({ clientId, arrivedAt: now - HOUR, discardedAt: now - HOUR + 60_000 }),
+  );
+
+  const page = (await asAdmin.query(api.clients.get, { id: clientId }))!;
+  expect(page.client).toMatchObject({ _id: clientId, name: "HOTEL COZUMEL", deliveryCount: 12, prospect: false });
+  expect(page.deliveries.map((d) => d.invoiceNumber)).toEqual(
+    ["F-1", "F-2", "F-3", "F-4", "F-5", "F-6", "F-7", "F-8", "F-9", "F-10"],
+  );
+  expect(page.deliveries.every((d) => d.clientId === clientId)).toBe(true);
+  expect(page.firstDeliveryAt).toBe(now - 12 * HOUR);
+
+  expect(page.visitCount).toBe(4);
+  expect(page.visits[0]._id).toBe(openVisit);
+  expect(page.lastVisitAt).toBe(now - 2 * HOUR);
+  expect(page.firstVisitAt).toBe(now - 30 * HOUR);
+  expect(page.contacts.map((c) => [c.name, c.role, c.whatsapp])).toEqual([
+    ["Luis Pech", "Dueño", "529877654321"],
+    ["Ana Lopez", "Gerente", "529871234567"],
+  ]);
+  expect(page.nextFollowUp).toMatchObject({ visitId: lastReport, nextStep: "Llamar" });
+
+  // A later report with nothing to follow up ends what was pending.
+  await asSales.mutation(
+    api.visits.report,
+    await visit(1.5, {
+      result: "no_interesado",
+      rejectionReason: "precio",
+      nextStep: undefined,
+      followUpOn: undefined,
+    }),
+  );
+  expect((await asAdmin.query(api.clients.get, { id: clientId }))!.nextFollowUp).toBeNull();
+
+  // Only for the office, and an id from a URL that isn't a client is nobody.
+  await expect(asDriver.query(api.clients.get, { id: clientId })).rejects.toThrow("Solo el administrador");
+  await expect(asSales.query(api.clients.get, { id: clientId })).rejects.toThrow("Solo el administrador");
+  expect(await asAdmin.query(api.clients.get, { id: "no-es-un-id" })).toBeNull();
+  expect(await asAdmin.query(api.clients.get, { id: deliveryId })).toBeNull();
+});
+
+test("the list knows when each client was last visited, and a merge keeps the latest of both", async () => {
+  const { t, asAdmin, asDriver, asSales, visitArgs, arrivalArgs } = await setupVisits();
+  const now = Date.now();
+  const HOUR = 60 * 60_000;
+  const clientOf = async (visitId: Id<"visits">) =>
+    (await t.run(async (ctx) => await ctx.db.get(visitId)))!.clientId!;
+  const reported = async (clientName: string, hoursAgo: number) =>
+    clientOf(
+      await asSales.mutation(
+        api.visits.report,
+        await visitArgs({ clientName, arrivedAt: now - hoursAgo * HOUR, leftAt: now - hoursAgo * HOUR + 60_000 }),
+      ),
+    );
+
+  const hotelId = await reported("Hotel Nuevo", 50);
+  const shopId = await reported("Tienda Sol", 5);
+  // A visit they cancelled afterwards isn't the client's last one.
+  await asSales.mutation(
+    api.visits.record,
+    arrivalArgs({ clientId: hotelId, arrivedAt: now - HOUR, discardedAt: now - HOUR + 60_000 }),
+  );
+
+  const lastVisits = async () =>
+    Object.fromEntries((await asAdmin.query(api.clients.lastVisits, {})).map((v) => [v.clientId, v.lastVisitAt]));
+  expect(await lastVisits()).toEqual({ [hotelId]: now - 50 * HOUR, [shopId]: now - 5 * HOUR });
+
+  await asAdmin.mutation(api.clients.merge, { fromId: shopId, intoId: hotelId });
+  expect(await lastVisits()).toEqual({ [hotelId]: now - 5 * HOUR });
+
+  await expect(asDriver.query(api.clients.lastVisits, {})).rejects.toThrow("Solo el administrador");
+});
+
+test("the office keeps a client's contact, phone, address and notes, and a merge doesn't lose them", async () => {
+  const { t, asAdmin, asDriver, deliveryArgs } = await setup();
+  const clientOf = async (clientName: string, invoice: string) => {
+    const id = await asDriver.mutation(api.deliveries.create, await deliveryArgs({ clientName, invoice }));
+    return (await t.run(async (ctx) => await ctx.db.get(id)))!.clientId;
+  };
+  const clientId = await clientOf("Hotel Cozumel", "F-1");
+  const valid = {
+    clientId,
+    contactName: "  Ana   López ",
+    phone: "987 123 4567",
+    address: " Av. Rafael E. Melgar  100, Centro ",
+    notes: " Recibe de 9 a 2.\nTocar el timbre. ",
+  };
+  const save = (changes: Partial<typeof valid>) =>
+    asAdmin.mutation(api.clients.updateDetails, { ...valid, ...changes });
+
+  await expect(save({ phone: "12345" })).rejects.toThrow("El teléfono no es válido");
+  await expect(save({ contactName: "A".repeat(81) })).rejects.toThrow("demasiado largo");
+  await expect(save({ address: "A".repeat(201) })).rejects.toThrow("demasiado larga");
+  await expect(save({ notes: "A".repeat(1001) })).rejects.toThrow("demasiado largas");
+  await expect(asDriver.mutation(api.clients.updateDetails, valid)).rejects.toThrow("Solo el administrador");
+
+  await save({});
+  const details = {
+    contactName: "Ana López",
+    phone: "529871234567",
+    address: "Av. Rafael E. Melgar 100, Centro",
+    // Notes keep their line breaks.
+    notes: "Recibe de 9 a 2.\nTocar el timbre.",
+  };
+  expect((await asAdmin.query(api.clients.get, { id: clientId }))!.client).toMatchObject(details);
+  expect((await asAdmin.query(api.clients.listAdmin, {}))[0]).toMatchObject(details);
+
+  // Merged into a client that only has notes: those stay, the rest comes along.
+  const intoId = await clientOf("Hotel Cozumel SA", "F-2");
+  await asAdmin.mutation(api.clients.updateDetails, {
+    clientId: intoId,
+    contactName: "",
+    phone: "",
+    address: "",
+    notes: "Paga los viernes.",
+  });
+  await asAdmin.mutation(api.clients.merge, { fromId: clientId, intoId });
+  expect(await t.run(async (ctx) => await ctx.db.get(intoId))).toMatchObject({
+    ...details,
+    notes: "Paga los viernes.",
+  });
+
+  // An empty field is cleared.
+  await asAdmin.mutation(api.clients.updateDetails, {
+    clientId: intoId,
+    contactName: " ",
+    phone: "",
+    address: "",
+    notes: "",
+  });
+  const cleared = (await t.run(async (ctx) => await ctx.db.get(intoId)))!;
+  expect([cleared.contactName, cleared.phone, cleared.address, cleared.notes]).toEqual([
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+  ]);
+
+  // None of it reaches the drivers' phones.
+  expect(Object.keys((await asDriver.query(api.clients.list, {}))[0]).sort()).toEqual([
+    "_id",
+    "deliveryCount",
+    "lastDeliveryAt",
+    "location",
+    "name",
+  ]);
+});
+
+test("the office can say a prospect is already a client, and back only until it is delivered to", async () => {
+  const { t, asAdmin, asDriver, asSales, visitArgs, deliveryArgs } = await setupVisits();
+  const visitId = await asSales.mutation(api.visits.report, await visitArgs({ clientName: "Hotel Nuevo" }));
+  const clientId = (await t.run(async (ctx) => await ctx.db.get(visitId)))!.clientId!;
+  const driverSees = async () => (await asDriver.query(api.clients.list, {})).map((c) => c.name);
+  const isProspect = async () => (await asAdmin.query(api.clients.get, { id: clientId }))!.client.prospect;
+
+  expect(await isProspect()).toBe(true);
+  expect(await driverSees()).toEqual([]);
+
+  await expect(
+    asSales.mutation(api.clients.setProspect, { clientId, prospect: false }),
+  ).rejects.toThrow("Solo el administrador");
+  await asAdmin.mutation(api.clients.setProspect, { clientId, prospect: false });
+  expect(await isProspect()).toBe(false);
+  expect(await driverSees()).toEqual(["HOTEL NUEVO"]);
+
+  // Nothing was delivered yet: it can go back.
+  await asAdmin.mutation(api.clients.setProspect, { clientId, prospect: true });
+  expect(await isProspect()).toBe(true);
+  expect(await driverSees()).toEqual([]);
+
+  await asAdmin.mutation(api.clients.setProspect, { clientId, prospect: false });
+  await asDriver.mutation(api.deliveries.create, await deliveryArgs({ clientId, clientName: "Hotel Nuevo" }));
+  await expect(
+    asAdmin.mutation(api.clients.setProspect, { clientId, prospect: true }),
+  ).rejects.toThrow("no puede volver a ser prospecto");
+});

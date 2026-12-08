@@ -1,0 +1,493 @@
+import { useMutation, useQuery } from "convex/react";
+import type { FunctionReturnType } from "convex/server";
+import { useState } from "react";
+import { api } from "../../../convex/_generated/api";
+import type { Id } from "../../../convex/_generated/dataModel";
+import { normalizeKey } from "../../../convex/lib/text";
+import { Modal } from "../../components/Modal";
+import { formatDay, formatShort, startOfDay } from "../../lib/dates";
+import { errorMessage } from "../../lib/errors";
+import {
+  REMINDER_CHANNEL_LABEL,
+  REMINDER_KIND_LABEL,
+  type NotifyChannel,
+} from "../../lib/payment";
+import styles from "./ListPage.module.css";
+
+// What the office does to one client, from its page: rename it, merge it into
+// another, and edit its contact data and its payment reminders.
+
+export type AdminClient = FunctionReturnType<typeof api.clients.listAdmin>[number];
+
+export function RenameClientForm({
+  client,
+  onDone,
+}: {
+  client: Pick<AdminClient, "_id" | "name">;
+  onDone: () => void;
+}) {
+  const rename = useMutation(api.clients.rename);
+  const [name, setName] = useState(client.name);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function save() {
+    setSaving(true);
+    setError(null);
+    try {
+      await rename({ clientId: client._id, name });
+      onDone();
+    } catch (e) {
+      setError(errorMessage(e));
+      setSaving(false);
+    }
+  }
+
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        void save();
+      }}
+    >
+      <div className={styles.renameRow}>
+        <input
+          className="input"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          autoFocus
+          aria-label="Nuevo nombre"
+        />
+        <button type="submit" className="btn btn-primary" disabled={saving || !name.trim()}>
+          Guardar
+        </button>
+        <button type="button" className="btn btn-ghost" onClick={onDone} disabled={saving}>
+          Cancelar
+        </button>
+      </div>
+      {error && <p className="error-text">{error}</p>}
+    </form>
+  );
+}
+
+/**
+ * Asks which client `from` is the same as. `onConfirm` does the merge: after
+ * it `from` no longer exists, and only the page knows where to go then.
+ */
+export function MergeClientDialog({
+  from,
+  onClose,
+  onConfirm,
+}: {
+  from: Pick<AdminClient, "_id" | "name">;
+  onClose: () => void;
+  onConfirm: (intoId: Id<"clients">) => Promise<void>;
+}) {
+  const clients = useQuery(api.clients.listAdmin);
+  const [filter, setFilter] = useState("");
+  const [intoId, setIntoId] = useState<Id<"clients"> | "">("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const key = normalizeKey(filter);
+  const options = (clients ?? []).filter(
+    (c) => c._id !== from._id && (!key || normalizeKey(c.name).includes(key)),
+  );
+  const into = clients?.find((c) => c._id === intoId);
+
+  async function confirm() {
+    if (!intoId) return;
+    setSaving(true);
+    setError(null);
+    try {
+      await onConfirm(intoId);
+    } catch (e) {
+      setError(errorMessage(e));
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Modal
+      title="Fusionar cliente"
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" className="btn btn-ghost" onClick={onClose} disabled={saving}>
+            Cancelar
+          </button>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => void confirm()}
+            disabled={!intoId || saving}
+          >
+            Fusionar
+          </button>
+        </>
+      }
+    >
+      <p>
+        Une <strong>{from.name}</strong> con otro cliente cuando es el mismo escrito diferente.
+      </p>
+      <label>
+        <span className="label">Fusionar con</span>
+        <input
+          className="input"
+          type="search"
+          placeholder="Buscar cliente"
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+          autoFocus
+        />
+      </label>
+      <select
+        className={`input ${styles.mergeList}`}
+        size={Math.min(8, Math.max(3, options.length))}
+        value={intoId}
+        onChange={(e) => setIntoId(e.target.value as Id<"clients">)}
+        aria-label="Cliente destino"
+      >
+        {options.map((c) => (
+          <option key={c._id} value={c._id}>
+            {c.name}
+          </option>
+        ))}
+      </select>
+      {into && (
+        <p>
+          Las entregas, visitas, avisos de pago y paradas de rutas de <strong>{from.name}</strong>{" "}
+          pasarán a <strong>{into.name}</strong>, y <strong>{from.name}</strong> se eliminará. Se
+          conservan los datos de <strong>{into.name}</strong>; lo que le falte se toma de{" "}
+          <strong>{from.name}</strong>. No se puede deshacer.
+        </p>
+      )}
+      {error && <p className="error-text">{error}</p>}
+    </Modal>
+  );
+}
+
+/** What the form of a client's contact data starts with. */
+export type ClientDetails = Pick<AdminClient, "contactName" | "phone" | "address" | "notes">;
+
+/**
+ * Who to ask for at the client, its phone, its address as written and the
+ * office's notes. `suggested` fills the form with something not saved yet (a
+ * contact a salesperson spoke with), for the office to look over and save.
+ */
+export function ClientDetailsDialog({
+  client,
+  suggested,
+  onClose,
+}: {
+  client: Pick<AdminClient, "_id" | "name"> & ClientDetails;
+  suggested?: Partial<ClientDetails>;
+  onClose: () => void;
+}) {
+  const update = useMutation(api.clients.updateDetails);
+  const start = { ...client, ...suggested };
+  const [contactName, setContactName] = useState(start.contactName ?? "");
+  const [phone, setPhone] = useState(start.phone ? `+${start.phone}` : "");
+  const [address, setAddress] = useState(start.address ?? "");
+  const [notes, setNotes] = useState(start.notes ?? "");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const dirty =
+    contactName.trim() !== (client.contactName ?? "") ||
+    phone.replace(/\D/g, "") !== (client.phone ?? "") ||
+    address.trim() !== (client.address ?? "") ||
+    notes.trim() !== (client.notes ?? "");
+
+  async function save() {
+    setSaving(true);
+    setError(null);
+    try {
+      await update({ clientId: client._id, contactName, phone, address, notes });
+      onClose();
+    } catch (e) {
+      setError(errorMessage(e));
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Modal
+      title="Datos del cliente"
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" className="btn btn-ghost" onClick={onClose} disabled={saving}>
+            Cancelar
+          </button>
+          <button
+            type="submit"
+            form="client-details-form"
+            className="btn btn-primary"
+            disabled={saving || !dirty}
+          >
+            Guardar
+          </button>
+        </>
+      }
+    >
+      <form
+        id="client-details-form"
+        className={styles.form}
+        onSubmit={(e) => {
+          e.preventDefault();
+          void save();
+        }}
+      >
+        <p className={styles.formIntro}>
+          Con quién tratar en <strong>{client.name}</strong> y cómo encontrarlo. Solo lo ve la
+          oficina.
+        </p>
+        <label>
+          <span className="label">Contacto</span>
+          <input
+            className="input"
+            placeholder="Nombre de la persona"
+            maxLength={80}
+            value={contactName}
+            onChange={(e) => setContactName(e.target.value)}
+          />
+        </label>
+        <label>
+          <span className="label">Teléfono</span>
+          <input
+            className="input"
+            type="tel"
+            placeholder="987 123 4567"
+            value={phone}
+            onChange={(e) => setPhone(e.target.value)}
+          />
+        </label>
+        <label>
+          <span className="label">Dirección</span>
+          <input
+            className="input"
+            placeholder="Calle, número, colonia"
+            maxLength={200}
+            value={address}
+            onChange={(e) => setAddress(e.target.value)}
+          />
+        </label>
+        <label>
+          <span className="label">Notas</span>
+          <textarea
+            className={`input ${styles.notesInput}`}
+            rows={4}
+            placeholder="Horarios, indicaciones para entregar, acuerdos…"
+            maxLength={1000}
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+          />
+        </label>
+        {error && <p className="error-text">{error}</p>}
+      </form>
+    </Modal>
+  );
+}
+
+const CHANNEL_OPTIONS: { value: NotifyChannel | ""; label: string }[] = [
+  { value: "", label: "No avisar" },
+  { value: "email", label: "Correo" },
+  { value: "whatsapp", label: "WhatsApp" },
+  { value: "ambos", label: "Ambos" },
+];
+
+/** Contact data, credit days and channel for a client's payment reminders. */
+export function BillingDialog({ client, onClose }: { client: AdminClient; onClose: () => void }) {
+  const update = useMutation(api.clients.updateBilling);
+  const [email, setEmail] = useState(client.email ?? "");
+  const [whatsapp, setWhatsapp] = useState(client.whatsapp ? `+${client.whatsapp}` : "");
+  const [creditDays, setCreditDays] = useState(client.creditDays?.toString() ?? "");
+  const [notifyBy, setNotifyBy] = useState<NotifyChannel | "">(client.notifyBy ?? "");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const dirty =
+    email.trim().toLowerCase() !== (client.email ?? "") ||
+    whatsapp.replace(/\D/g, "") !== (client.whatsapp ?? "") ||
+    creditDays.trim() !== (client.creditDays?.toString() ?? "") ||
+    notifyBy !== (client.notifyBy ?? "");
+
+  async function save() {
+    setSaving(true);
+    setError(null);
+    try {
+      await update({
+        clientId: client._id,
+        email,
+        whatsapp,
+        creditDays: creditDays.trim() === "" ? null : Number(creditDays),
+        notifyBy: notifyBy || null,
+      });
+      onClose();
+    } catch (e) {
+      setError(errorMessage(e));
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Modal
+      title="Recordatorios de pago"
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" className="btn btn-ghost" onClick={onClose} disabled={saving}>
+            Cancelar
+          </button>
+          <button
+            type="submit"
+            form="billing-form"
+            className="btn btn-primary"
+            disabled={saving || !dirty}
+          >
+            Guardar
+          </button>
+        </>
+      }
+    >
+      <form
+        id="billing-form"
+        className={styles.form}
+        onSubmit={(e) => {
+          e.preventDefault();
+          void save();
+        }}
+      >
+        <p className={styles.formIntro}>
+          <strong>{client.name}</strong> recibe un aviso una semana antes de la fecha límite de pago
+          de cada entrega a crédito, y otro el día que vence.
+        </p>
+        <label>
+          <span className="label">Días de crédito (de la entrega a la fecha límite de pago)</span>
+          <input
+            className="input"
+            type="number"
+            inputMode="numeric"
+            min={1}
+            max={365}
+            step={1}
+            placeholder="Por ejemplo, 30"
+            value={creditDays}
+            onChange={(e) => setCreditDays(e.target.value)}
+          />
+        </label>
+        <label>
+          <span className="label">Correo</span>
+          <input
+            className="input"
+            type="email"
+            placeholder="pagos@cliente.com"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+          />
+        </label>
+        <label>
+          <span className="label">WhatsApp (con clave de país)</span>
+          <input
+            className="input"
+            type="tel"
+            placeholder="+52 987 123 4567"
+            value={whatsapp}
+            onChange={(e) => setWhatsapp(e.target.value)}
+          />
+        </label>
+        <div>
+          <span className="label">Avisar por</span>
+          <div className={styles.channels} role="radiogroup" aria-label="Avisar por">
+            {CHANNEL_OPTIONS.map((option) => (
+              <button
+                key={option.value}
+                type="button"
+                role="radio"
+                aria-checked={option.value === notifyBy}
+                className={`${styles.channel} ${
+                  option.value === notifyBy ? styles.channelSelected : ""
+                }`}
+                onClick={() => setNotifyBy(option.value)}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+        </div>
+        {error && <p className="error-text">{error}</p>}
+      </form>
+    </Modal>
+  );
+}
+
+/**
+ * The last reminders sent to a client, and a button to send a test one. The
+ * test goes to what is saved.
+ */
+export function ReminderHistory({ client }: { client: Pick<AdminClient, "_id" | "notifyBy"> }) {
+  const sendTest = useMutation(api.reminders.sendTest);
+  const history = useQuery(api.reminders.listForClient, { clientId: client._id });
+  const [testing, setTesting] = useState(false);
+  const [tested, setTested] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function test() {
+    setTesting(true);
+    setTested(false);
+    setError(null);
+    try {
+      await sendTest({ clientId: client._id });
+      setTested(true);
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setTesting(false);
+    }
+  }
+
+  return (
+    <div className={styles.history}>
+      <div className={styles.historyHeader}>
+        <span className="label">Últimos avisos</span>
+        <button
+          type="button"
+          className="btn btn-soft"
+          onClick={() => void test()}
+          disabled={testing || !client.notifyBy}
+          title={client.notifyBy ? undefined : "Elige primero por dónde avisarle"}
+        >
+          Enviar prueba
+        </button>
+      </div>
+      {error && <p className="error-text">{error}</p>}
+      {tested && (
+        <p className={styles.muted}>Prueba en camino: el resultado aparece aquí en unos segundos.</p>
+      )}
+      {history === undefined ? null : history.length === 0 ? (
+        <p className={styles.muted}>Aún no se le ha enviado ningún aviso.</p>
+      ) : (
+        <ul className={styles.historyList}>
+          {history.map((r) => (
+            <li key={r._id}>
+              <div>
+                <strong>{REMINDER_KIND_LABEL[r.kind]}</strong> por{" "}
+                {REMINDER_CHANNEL_LABEL[r.channel]} · {formatShort(r.sentAt)}
+              </div>
+              <div className={styles.muted}>
+                {r.invoiceNumbers.length === 1 ? "Factura" : "Facturas"}{" "}
+                {r.invoiceNumbers.join(", ")} · vence el {formatDay(startOfDay(r.dueDate))}
+              </div>
+              {r.status === "error" ? (
+                <div className="error-text">No se envió: {r.error}</div>
+              ) : (
+                <div className={styles.sent}>Enviado a {r.to}</div>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}

@@ -12,11 +12,9 @@ import {
 } from "./lib/access";
 import { dueDateFor } from "./lib/due";
 import { distanceMeters, SAME_PLACE_METERS } from "./lib/geo";
+import { deliveredAt, deliveryRow } from "./lib/rows";
 import { cleanInvoice } from "./lib/text";
 import { deliveryStatus, locationObj, locationSource, paymentType } from "./schema";
-
-/** Rows from before offline mode may not have `deliveredAt`. */
-const deliveredAt = (d: Doc<"deliveries">) => d.deliveredAt ?? d._creationTime;
 
 export const generateUploadUrl = mutation({
   args: {},
@@ -51,14 +49,6 @@ async function deliveriesWithInvoice(ctx: QueryCtx, companyId: Id<"companies">, 
     .take(20);
   for (const delivery of older) found.set(delivery._id, delivery);
   return [...found.values()].sort((a, b) => b._creationTime - a._creationTime);
-}
-
-/** "posible_duplicado" wins: it's the one the office has to look at. */
-function deliveryRepeat(d: Doc<"deliveries">) {
-  const repeats = (d.invoices ?? []).map((i) => i.repeat);
-  if (repeats.includes("posible_duplicado")) return "posible_duplicado" as const;
-  if (repeats.includes("seguimiento")) return "seguimiento" as const;
-  return null;
 }
 
 // More than the app lets a driver take (see MAX_GOODS_PHOTOS in src/lib/draft.ts).
@@ -350,11 +340,27 @@ export const listMine = query({
   },
 });
 
-/** Office table: every delivery of the company made in [from, to), newest first. */
+/**
+ * Office table: every delivery of the company made in [from, to), newest
+ * first. With `clientId`, only that client's.
+ */
 export const list = query({
-  args: { from: v.number(), to: v.number() },
-  handler: async (ctx, { from, to }) => {
+  args: { from: v.number(), to: v.number(), clientId: v.optional(v.string()) },
+  handler: async (ctx, { from, to, clientId }) => {
     const { companyId } = await requireOffice(ctx);
+    if (clientId !== undefined) {
+      // From a URL: one that isn't a client of this company has no deliveries.
+      const client = await getOwned(ctx, companyId, ctx.db.normalizeId("clients", clientId));
+      if (!client) return [];
+      const ofClient = await ctx.db
+        .query("deliveries")
+        .withIndex("by_client", (q) =>
+          q.eq("clientId", client._id).gte("deliveredAt", from).lt("deliveredAt", to),
+        )
+        .order("desc")
+        .take(5000);
+      return ofClient.map(deliveryRow);
+    }
     const deliveries = await ctx.db
       .query("deliveries")
       .withIndex("by_company_delivered", (q) =>
@@ -362,23 +368,7 @@ export const list = query({
       )
       .order("desc")
       .take(5000);
-    return deliveries.map((d) => ({
-      _id: d._id,
-      deliveredAt: deliveredAt(d),
-      clientName: d.clientName,
-      invoiceNumber: d.invoiceNumber,
-      repeat: deliveryRepeat(d),
-      driverId: d.driverId,
-      driverName: d.driverName,
-      status: d.status,
-      notes: d.notes,
-      location: d.location,
-      locationSource: d.locationSource ?? null,
-      vehicleName: d.vehicleName ?? null,
-      payment: d.payment ?? null,
-      // false only on deliveries from before signatures.
-      signed: d.signature !== undefined,
-    }));
+    return deliveries.map(deliveryRow);
   },
 });
 

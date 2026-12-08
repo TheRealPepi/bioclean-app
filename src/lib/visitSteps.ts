@@ -8,7 +8,7 @@ import {
   needsFollowUp,
   resultProblem,
 } from "../../convex/lib/visits";
-import { DAY_MS } from "../../convex/lib/dates";
+import { clientStatus, type ClientStatus } from "./clientStatus";
 import type { LatLng } from "./draft";
 import { parseAmount, type VisitType } from "./visit";
 import type { CheckIn, ReportDraft } from "./localVisit";
@@ -133,21 +133,20 @@ export function visitStepProblem(key: VisitStepKey, d: ReportDraft, context: Vis
 export const isVisitStepValid = (key: VisitStepKey, d: ReportDraft, context: VisitContext) =>
   visitStepProblem(key, d, context) === null;
 
-/** A client that hasn't been delivered to for this long is taken as inactive. */
-const INACTIVE_AFTER_MS = 90 * DAY_MS;
+const VISIT_TYPE_OF: Record<ClientStatus, VisitType> = {
+  prospecto: "prospecto",
+  activo: "cliente_actual",
+  inactivo: "cliente_inactivo",
+};
 
 /**
  * The type of a visit to a client. The salesperson doesn't choose it: a new
  * name or a prospect is a prospect, and a client is current unless its last
- * delivery was long ago.
+ * delivery was long ago (`clientStatus`, the rule the office's list uses too).
  */
 export function visitTypeFor(
   client: { prospect: boolean; lastDeliveryAt: number | null } | undefined,
   now: number,
 ): VisitType {
-  if (!client || client.prospect) return "prospecto";
-  if (client.lastDeliveryAt !== null && now - client.lastDeliveryAt > INACTIVE_AFTER_MS) {
-    return "cliente_inactivo";
-  }
-  return "cliente_actual";
+  return client ? VISIT_TYPE_OF[clientStatus(client, now)] : "prospecto";
 }

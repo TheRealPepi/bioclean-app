@@ -33,6 +33,7 @@ export function DeliveriesPage() {
   const from = params.get("desde") || today;
   const to = params.get("hasta") || today;
   const driverId = params.get("chofer") ?? "";
+  const clientId = params.get("cliente") ?? "";
   const search = params.get("q") ?? "";
   const statusParam = params.get("estatus");
   const status = isStatus(statusParam) ? statusParam : null;
@@ -54,6 +55,9 @@ export function DeliveriesPage() {
   const result = useQuery(api.deliveries.list, {
     from: startOfDay(lo),
     to: startOfDay(hi) + DAY_MS,
+    // Asked of the server: a client's deliveries of a whole year are few, the
+    // company's may be more than the list brings.
+    ...(clientId ? { clientId } : {}),
   });
   // Keep showing the previous results while a new date range loads.
   const lastResult = useRef(result);
@@ -69,12 +73,22 @@ export function DeliveriesPage() {
     return [...names].sort((a, b) => a[1].localeCompare(b[1], "es"));
   }, [driverData, deliveries]);
 
+  const clients = useQuery(api.clients.listAdmin);
+
+  // Whoever can be delivered to, plus the one in the URL whatever it is.
+  const clientOptions = useMemo(
+    () => (clients ?? []).filter((c) => !c.prospect || c._id === clientId),
+    [clients, clientId],
+  );
+
   const { counts, rows } = useMemo(() => {
     const key = normalizeKey(search);
     const compactKey = compact(search);
     const matching = (deliveries ?? []).filter(
       (d) =>
         (!driverId || d.driverId === driverId) &&
+        // Also here: the previous results stay on screen while the client's load.
+        (!clientId || d.clientId === clientId) &&
         (!payment || d.payment === payment) &&
         (!key ||
           normalizeKey(d.clientName).includes(key) ||
@@ -86,7 +100,7 @@ export function DeliveriesPage() {
       counts: { ...counts, all: matching.length },
       rows: status ? matching.filter((d) => d.status === status) : matching,
     };
-  }, [deliveries, driverId, payment, search, status]);
+  }, [deliveries, driverId, clientId, payment, search, status]);
 
   function exportCsv() {
     downloadCsv(
@@ -129,7 +143,7 @@ export function DeliveriesPage() {
 
   return (
     <div className={styles.page}>
-      <section className={`card ${styles.filters}`}>
+      <section className={`card ${styles.filters} ${styles.filtersClient}`}>
         <label>
           <span className="label">Desde</span>
           <input
@@ -163,6 +177,24 @@ export function DeliveriesPage() {
                 {name}
               </option>
             ))}
+          </select>
+        </label>
+        <label>
+          <span className="label">Cliente</span>
+          <select
+            className="input"
+            value={clientId}
+            onChange={(e) => update("cliente", e.target.value)}
+          >
+            <option value="">Todos</option>
+            {clientOptions.map((c) => (
+              <option key={c._id} value={c._id}>
+                {c.name}
+              </option>
+            ))}
+            {clientId && clients && !clientOptions.some((c) => c._id === clientId) && (
+              <option value={clientId}>Cliente no encontrado</option>
+            )}
           </select>
         </label>
         <label>

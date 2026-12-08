@@ -13,6 +13,7 @@ import { useVehicleList } from "./lib/useVehicleList";
 import { useVisitClientList } from "./lib/useVisitClientList";
 import { VisitsOutboxProvider } from "./lib/VisitsOutboxProvider";
 import { AdminLayout } from "./pages/admin/AdminLayout";
+import { ClientPage } from "./pages/admin/ClientPage";
 import { ClientsPage } from "./pages/admin/ClientsPage";
 import { DeliveriesPage } from "./pages/admin/DeliveriesPage";
 import { EmployeesPage } from "./pages/admin/EmployeesPage";
@@ -146,6 +147,7 @@ function OfficeApp({ me }: { me: Me }) {
         {/* What the tab was called when it only listed the drivers. */}
         <Route path="choferes" element={<Navigate to="/empleados" replace />} />
         <Route path="clientes" element={<ClientsPage />} />
+        <Route path="clientes/:id" element={<ClientPage />} />
         <Route path="vehiculos" element={<VehiclesPage />} />
         {(manageCompany || manageUsers) && (
           <Route path="configuracion" element={<SettingsLayout me={me} />}>

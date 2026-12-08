@@ -67,7 +67,21 @@ export function DeliveryPage() {
           <div className={styles.eyebrow}>
             {delivery.invoices.length > 1 ? "Facturas" : "Factura"} {delivery.invoiceNumber}
           </div>
-          <h1 className={styles.client}>{delivery.clientName}</h1>
+          <h1 className={styles.client}>
+            {/* The client's page is the office's. */}
+            {delivery.isAdmin ? (
+              <Link
+                to={`/clientes/${delivery.clientId}`}
+                state={{ from: location.pathname }}
+                className={styles.clientLink}
+                title="Abrir el cliente"
+              >
+                {delivery.clientName}
+              </Link>
+            ) : (
+              delivery.clientName
+            )}
+          </h1>
           <div className={styles.meta}>
             <span>{formatLongDate(delivery.deliveredAt)}</span>
             <span>{formatTime(delivery.deliveredAt)}</span>

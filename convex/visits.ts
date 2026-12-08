@@ -4,6 +4,7 @@ import { mutation, query, type MutationCtx } from "./_generated/server";
 import { findOrCreateClient } from "./clients";
 import { capabilitiesFor, displayName, getOwned, requireVisits } from "./lib/access";
 import { isoDate } from "./lib/dates";
+import { visitRow, visitSummary } from "./lib/rows";
 import { cleanName, cleanPhone } from "./lib/text";
 import {
   cleanText,
@@ -227,23 +228,6 @@ export const report = mutation({
   },
 });
 
-/** What the lists show of a visit; `visitStatus` tells from it how far along it is. */
-const summary = (visit: Doc<"visits">) => ({
-  _id: visit._id,
-  arrivedAt: visit.arrivedAt,
-  leftAt: visit.leftAt ?? null,
-  departureMissed: visit.departureMissed ?? false,
-  discardedAt: visit.discardedAt ?? null,
-  reportedAt: visit.reportedAt ?? null,
-  // Said on arriving, and settled by the report.
-  clientName: visit.clientName ?? null,
-  type: visit.type ?? null,
-  // Of the report: null until it is saved.
-  result: visit.result ?? null,
-  orderAmount: visit.orderAmount ?? null,
-  followUpOn: visit.followUpOn ?? null,
-});
-
 /** The current salesperson's latest visits, newest first. */
 export const listMine = query({
   args: {},
@@ -257,15 +241,31 @@ export const listMine = query({
       .order("desc")
       .take(50);
     // With the phone's id, so the phone can tell which ones it still holds.
-    return visits.map((visit) => ({ ...summary(visit), clientRequestId: visit.clientRequestId }));
+    return visits.map((visit) => ({ ...visitSummary(visit), clientRequestId: visit.clientRequestId }));
   },
 });
 
-/** Office table: every visit of the company that started in [from, to), newest first. */
+/**
+ * Office table: every visit of the company that started in [from, to), newest
+ * first. With `clientId`, only that client's.
+ */
 export const list = query({
-  args: { from: v.number(), to: v.number() },
-  handler: async (ctx, { from, to }) => {
+  args: { from: v.number(), to: v.number(), clientId: v.optional(v.string()) },
+  handler: async (ctx, { from, to, clientId }) => {
     const { companyId } = await requireVisits(ctx, "office");
+    if (clientId !== undefined) {
+      // From a URL: one that isn't a client of this company has no visits.
+      const client = await getOwned(ctx, companyId, ctx.db.normalizeId("clients", clientId));
+      if (!client) return [];
+      const ofClient = await ctx.db
+        .query("visits")
+        .withIndex("by_client", (q) =>
+          q.eq("clientId", client._id).gte("arrivedAt", from).lt("arrivedAt", to),
+        )
+        .order("desc")
+        .take(5000);
+      return ofClient.map(visitRow);
+    }
     const visits = await ctx.db
       .query("visits")
       .withIndex("by_company_arrived", (q) =>
@@ -273,14 +273,7 @@ export const list = query({
       )
       .order("desc")
       .take(5000);
-    return visits.map((visit) => ({
-      ...summary(visit),
-      salespersonId: visit.salespersonId,
-      salespersonName: visit.salespersonName,
-      contactName: visit.contact?.name ?? null,
-      rejectionReason: visit.rejectionReason ?? null,
-      nextStep: visit.nextStep ?? null,
-    }));
+    return visits.map(visitRow);
   },
 });
 
@@ -293,7 +286,9 @@ export const get = query({
     const visit = await getOwned(ctx, companyId, ctx.db.normalizeId("visits", args.id));
     if (!visit || (!isOffice && visit.salespersonId !== user._id)) return null;
     return {
-      ...summary(visit),
+      ...visitSummary(visit),
+      // To open the client's page, which is the office's alone.
+      clientId: isOffice ? (visit.clientId ?? null) : null,
       salespersonName: visit.salespersonName,
       location: visit.location ?? null,
       leftLocation: visit.leftLocation ?? null,

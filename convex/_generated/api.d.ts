@@ -20,6 +20,7 @@ import type * as lib_due from "../lib/due.js";
 import type * as lib_geo from "../lib/geo.js";
 import type * as lib_reminderEmail from "../lib/reminderEmail.js";
 import type * as lib_routes from "../lib/routes.js";
+import type * as lib_rows from "../lib/rows.js";
 import type * as lib_sender from "../lib/sender.js";
 import type * as lib_text from "../lib/text.js";
 import type * as lib_visits from "../lib/visits.js";
@@ -50,6 +51,7 @@ declare const fullApi: ApiFromModules<{
   "lib/geo": typeof lib_geo;
   "lib/reminderEmail": typeof lib_reminderEmail;
   "lib/routes": typeof lib_routes;
+  "lib/rows": typeof lib_rows;
   "lib/sender": typeof lib_sender;
   "lib/text": typeof lib_text;
   "lib/visits": typeof lib_visits;

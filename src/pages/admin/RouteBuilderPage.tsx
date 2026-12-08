@@ -7,10 +7,19 @@ import type { Id } from "../../../convex/_generated/dataModel";
 import { MAX_ROUTE_STOPS, type RouteKind } from "../../../convex/lib/routes";
 import { normalizeKey } from "../../../convex/lib/text";
 import { AddressSearch, type FoundPlace } from "../../components/AddressSearch";
+import { ClientStatusBadge, ClientStatusDot } from "../../components/ClientStatusBadge";
 import { ChevronDownIcon, ChevronLeftIcon, CloseIcon, PinIcon } from "../../components/Icons";
 import { RouteMap, type MapClient } from "../../components/RouteMap";
 import { CenteredSpinner, Spinner } from "../../components/Spinner";
 import { HelpTip } from "../../components/Tooltip";
+import {
+  CLIENT_STATUS_META,
+  CLIENT_STATUSES,
+  clientStatus,
+  clientStatusStyle,
+  countClientStatuses,
+  type ClientStatus,
+} from "../../lib/clientStatus";
 import { formatDay } from "../../lib/dates";
 import { errorMessage } from "../../lib/errors";
 import { googleMapsKey } from "../../lib/googleMaps";
@@ -85,6 +94,10 @@ function RouteBuilder({ template, routeId }: { template?: RouteTemplate; routeId
   // Once the office orders the stops by hand, the app stops reordering them.
   const [manualOrder, setManualOrder] = useState(Boolean(template));
   const [search, setSearch] = useState("");
+  // Only clients of this status are listed and dotted on the map. The stops stay, whatever theirs.
+  const [category, setCategory] = useState<ClientStatus | null>(null);
+  // As of when the builder opened: a clock that ticks would redraw every dot on the map.
+  const [now] = useState(() => Date.now());
   // Setting the base: by address, by clicking the map, or from the browser's location.
   const [editingBase, setEditingBase] = useState(false);
   // The client whose location for this route is being set, the same way.
@@ -151,15 +164,22 @@ function RouteBuilder({ template, routeId }: { template?: RouteTemplate; routeId
   }, [assignees]);
 
   const mapStops = useMemo<MapClient[]>(
-    () => stops.map((c) => ({ id: c._id, name: c.name, location: c.location })),
-    [stops],
+    () =>
+      stops.map((c) => {
+        const note = CLIENT_STATUS_META[clientStatus(c, now)].label;
+        return { id: c._id, name: c.name, location: c.location, note };
+      }),
+    [stops, now],
   );
   const mapOthers = useMemo<MapClient[]>(() => {
     const chosen = new Set(selected);
-    return [...located.values()]
-      .filter((c) => !chosen.has(c._id))
-      .map((c) => ({ id: c._id, name: c.name, location: c.location }));
-  }, [located, selected]);
+    return [...located.values()].flatMap((c) => {
+      const status = clientStatus(c, now);
+      if (chosen.has(c._id) || (category && status !== category)) return [];
+      const { label, fg } = CLIENT_STATUS_META[status];
+      return { id: c._id, name: c.name, location: c.location, color: fg, note: label };
+    });
+  }, [located, selected, category, now]);
 
   if (
     clients === undefined ||
@@ -173,8 +193,15 @@ function RouteBuilder({ template, routeId }: { template?: RouteTemplate; routeId
 
   const full = stops.length >= MAX_ROUTE_STOPS;
   const searchKey = normalizeKey(search);
-  const visible = clients.filter((c) => !searchKey || normalizeKey(c.name).includes(searchKey));
-  const withoutLocation = clients.length - located.size;
+  const named = clients
+    .filter((c) => !searchKey || normalizeKey(c.name).includes(searchKey))
+    .map((c) => ({ ...c, status: clientStatus(c, now) }));
+  const counts = countClientStatuses(named.map((c) => c.status));
+  const visible = category ? named.filter((c) => c.status === category) : named;
+  // Of the status chosen, whatever the search says.
+  const withoutLocation = clients.filter(
+    (c) => !located.has(c._id) && (!category || clientStatus(c, now) === category),
+  ).length;
   const position = new Map(stops.map((c, i) => [c._id, i + 1]));
   // Stops of the original route whose client was deleted or lost its location.
   const lost = (template?.stops ?? []).filter((s) => !located.has(s.clientId)).length;
@@ -457,6 +484,33 @@ function RouteBuilder({ template, routeId }: { template?: RouteTemplate; routeId
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
+            <div
+              className={styles.categoryChips}
+              role="group"
+              aria-label="Filtrar por tipo de cliente"
+            >
+              <button
+                type="button"
+                className={`${styles.categoryChip} ${category === null ? styles.categoryChipOn : ""}`}
+                aria-pressed={category === null}
+                onClick={() => setCategory(null)}
+              >
+                Todos <strong>{counts.all}</strong>
+              </button>
+              {CLIENT_STATUSES.map((status) => (
+                <button
+                  key={status}
+                  type="button"
+                  className={`${styles.categoryChip} ${category === status ? styles.categoryChipOn : ""}`}
+                  style={clientStatusStyle(status)}
+                  title={CLIENT_STATUS_META[status].help}
+                  aria-pressed={category === status}
+                  onClick={() => setCategory(category === status ? null : status)}
+                >
+                  {CLIENT_STATUS_META[status].chip} <strong>{counts[status]}</strong>
+                </button>
+              ))}
+            </div>
             {withoutLocation > 0 && (
               <p className={styles.hint}>
                 {withoutLocation === 1
@@ -491,6 +545,12 @@ function RouteBuilder({ template, routeId }: { template?: RouteTemplate; routeId
                         />
                         <span className={styles.clientName}>
                           {client.name}
+                          <span className={styles.clientSub}>
+                            <ClientStatusBadge status={client.status} size="small" />
+                            {client.lastDeliveryAt !== null && (
+                              <span>Última entrega {formatDay(client.lastDeliveryAt)}</span>
+                            )}
+                          </span>
                           {usable?.custom && (
                             <small className={styles.customNote}>
                               Otra ubicación para esta ruta
@@ -502,9 +562,7 @@ function RouteBuilder({ template, routeId }: { template?: RouteTemplate; routeId
                             ? "Sin ubicación"
                             : checked
                               ? `Parada ${position.get(client._id)}`
-                              : client.lastDeliveryAt
-                                ? formatDay(client.lastDeliveryAt)
-                                : ""}
+                              : ""}
                         </span>
                       </label>
                       {hasMap && (
@@ -553,6 +611,7 @@ function RouteBuilder({ template, routeId }: { template?: RouteTemplate; routeId
                 {stops.map((stop, i) => (
                   <li key={stop._id} className={styles.stop}>
                     <span className={styles.stopNumber}>{i + 1}</span>
+                    <ClientStatusDot status={clientStatus(stop, now)} />
                     <span className={styles.stopName} title={stop.name}>
                       {stop.name}
                     </span>
@@ -823,9 +882,16 @@ function RouteBuilder({ template, routeId }: { template?: RouteTemplate; routeId
             />
           </div>
           <p className={styles.legend}>
-            Los números son las paradas en orden; los puntos blancos son los demás clientes (tócalos
-            para agregarlos). Las líneas son rectas: la ruta por calles se abre con el enlace que
-            recibe {copy.person}.
+            Los números son las paradas en orden; los puntos son los demás clientes (tócalos para
+            agregarlos):
+            {CLIENT_STATUSES.map((status) => (
+              <span key={status} className={styles.legendItem}>
+                <ClientStatusDot status={status} decorative />
+                {CLIENT_STATUS_META[status].chip.toLowerCase()}
+              </span>
+            ))}
+            . Las líneas son rectas: la ruta por calles se abre con el enlace que recibe{" "}
+            {copy.person}.
           </p>
         </div>
       </div>

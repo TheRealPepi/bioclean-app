@@ -291,3 +291,24 @@ test("the office marks a credit delivery as paid, and can undo it", async () => 
   expect(await saved()).toMatchObject({ payment: "credito" });
   expect((await saved()).paidAt).toBeUndefined();
 });
+
+test("the office can list one client's deliveries alone", async () => {
+  const { t, asAdmin, asDriver, deliveryArgs } = await setup();
+  const hotelId = await asDriver.mutation(api.deliveries.create, await deliveryArgs({ invoice: "F-1" }));
+  await asDriver.mutation(
+    api.deliveries.create,
+    await deliveryArgs({ invoice: "F-2", clientName: "Hotel Cozumel Palace" }),
+  );
+  const { clientId, deliveredAt } = (await t.run(async (ctx) => await ctx.db.get(hotelId)))!;
+
+  // By the client itself, not by its name: "Hotel Cozumel Palace" isn't it.
+  const ofClient = await asAdmin.query(api.deliveries.list, { ...ANY_TIME, clientId });
+  expect(ofClient).toMatchObject([{ _id: hotelId, clientId, invoiceNumber: "F-1" }]);
+  expect(await asAdmin.query(api.deliveries.list, ANY_TIME)).toHaveLength(2);
+
+  // Still within the dates asked for.
+  expect(await asAdmin.query(api.deliveries.list, { from: 0, to: deliveredAt!, clientId })).toEqual([]);
+  // The id comes from a URL: anything that isn't a client has no deliveries.
+  expect(await asAdmin.query(api.deliveries.list, { ...ANY_TIME, clientId: "no-es-un-id" })).toEqual([]);
+  expect(await asAdmin.query(api.deliveries.list, { ...ANY_TIME, clientId: hotelId })).toEqual([]);
+});

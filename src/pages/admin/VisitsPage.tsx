@@ -40,6 +40,7 @@ export function VisitsPage() {
   const from = params.get("desde") || today;
   const to = params.get("hasta") || today;
   const salespersonId = params.get("vendedor") ?? "";
+  const clientId = params.get("cliente") ?? "";
   const search = params.get("q") ?? "";
   const typeParam = params.get("tipo");
   const type = isVisitType(typeParam) ? typeParam : null;
@@ -65,6 +66,9 @@ export function VisitsPage() {
   const loaded = useQuery(api.visits.list, {
     from: startOfDay(lo),
     to: startOfDay(hi) + DAY_MS,
+    // Asked of the server: a client's visits of a whole year are few, the
+    // company's may be more than the list brings.
+    ...(clientId ? { clientId } : {}),
   });
   // Keep showing the previous results while a new date range loads.
   const lastLoaded = useRef(loaded);
@@ -81,11 +85,16 @@ export function VisitsPage() {
     return [...names].sort((a, b) => a[1].localeCompare(b[1], "es"));
   }, [salespeople, visits]);
 
+  // Clients and prospects alike: both get visits.
+  const clients = useQuery(api.clients.listAdmin);
+
   const { counts, rows } = useMemo(() => {
     const key = normalizeKey(search);
     const matching = (visits ?? []).filter(
       (v) =>
         (!salespersonId || v.salespersonId === salespersonId) &&
+        // Also here: the previous results stay on screen while the client's load.
+        (!clientId || v.clientId === clientId) &&
         (!type || v.type === type) &&
         (!status || visitStatus(v, now) === status) &&
         (!key ||
@@ -104,14 +113,14 @@ export function VisitsPage() {
       counts: { ...counts, all: matching.length },
       rows: result ? matching.filter((v) => ended(v) === result) : matching,
     };
-  }, [visits, salespersonId, type, status, search, result, now]);
+  }, [visits, salespersonId, clientId, type, status, search, result, now]);
 
   const openVisit = (id: string) =>
     navigate(`/visitas/${id}`, { state: { from: location.pathname + location.search } });
 
   return (
     <div className={base.page}>
-      <section className={`card ${base.filters}`}>
+      <section className={`card ${base.filters} ${base.filtersVisits}`}>
         <label>
           <span className="label">Desde</span>
           <input
@@ -145,6 +154,24 @@ export function VisitsPage() {
                 {name}
               </option>
             ))}
+          </select>
+        </label>
+        <label>
+          <span className="label">Cliente</span>
+          <select
+            className="input"
+            value={clientId}
+            onChange={(e) => update("cliente", e.target.value)}
+          >
+            <option value="">Todos</option>
+            {clients?.map((c) => (
+              <option key={c._id} value={c._id}>
+                {c.name}
+              </option>
+            ))}
+            {clientId && clients && !clients.some((c) => c._id === clientId) && (
+              <option value={clientId}>Cliente no encontrado</option>
+            )}
           </select>
         </label>
         <label>

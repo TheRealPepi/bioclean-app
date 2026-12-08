@@ -70,7 +70,21 @@ export function VisitPage({ home }: { home: string }) {
           <div className={base.eyebrow}>
             Visita{visit.type && ` · ${VISIT_TYPE_LABEL[visit.type]}`}
           </div>
-          <h1 className={base.client}>{visit.clientName ?? "Visita sin cliente"}</h1>
+          <h1 className={base.client}>
+            {/* Only the office gets the client's id: its page is theirs. */}
+            {visit.clientId ? (
+              <Link
+                to={`/clientes/${visit.clientId}`}
+                state={{ from: location.pathname }}
+                className={base.clientLink}
+                title="Abrir el cliente"
+              >
+                {visit.clientName}
+              </Link>
+            ) : (
+              (visit.clientName ?? "Visita sin cliente")
+            )}
+          </h1>
           <div className={base.meta}>
             <span>{formatLongDate(visit.arrivedAt)}</span>
             <span>

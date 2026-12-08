@@ -57,6 +57,17 @@
   letter-spacing: -0.01em;
 }
 
+/* The name, for the office: it opens the client's page. */
+.clientLink {
+  color: inherit;
+  text-decoration: none;
+}
+
+.clientLink:hover {
+  color: var(--green-800);
+  text-decoration: underline;
+}
+
 .meta {
   display: flex;
   flex-wrap: wrap;

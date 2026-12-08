@@ -522,3 +522,27 @@ test("an admin makes someone a salesperson, who then gets their own app", async 
     "Chofer Uno",
   ]);
 });
+
+test("the office can list one client's visits alone, and only it learns which client a visit is of", async () => {
+  const { t, asAdmin, asSales, visitArgs } = await setupVisits();
+  const hotelVisit = await asSales.mutation(api.visits.report, await visitArgs());
+  await asSales.mutation(api.visits.report, await visitArgs({ clientName: "Hotel Cozumel Palace" }));
+  const { clientId, arrivedAt } = (await t.run(async (ctx) => await ctx.db.get(hotelVisit)))!;
+
+  // By the client itself, not by its name: "Hotel Cozumel Palace" isn't it.
+  expect(await asAdmin.query(api.visits.list, { ...ANY_TIME, clientId })).toMatchObject([
+    { _id: hotelVisit, clientId },
+  ]);
+  expect(await asAdmin.query(api.visits.list, ANY_TIME)).toHaveLength(2);
+
+  // Still within the dates asked for.
+  expect(await asAdmin.query(api.visits.list, { from: 0, to: arrivedAt, clientId })).toEqual([]);
+  // The id comes from a URL: anything that isn't a client has no visits.
+  expect(await asAdmin.query(api.visits.list, { ...ANY_TIME, clientId: "no-es-un-id" })).toEqual([]);
+  expect(await asAdmin.query(api.visits.list, { ...ANY_TIME, clientId: hotelVisit })).toEqual([]);
+
+  // The client's page is the office's: a salesperson's phone gets no id to open it with.
+  expect((await asAdmin.query(api.visits.get, { id: hotelVisit }))!.clientId).toBe(clientId);
+  expect((await asSales.query(api.visits.get, { id: hotelVisit }))!.clientId).toBeNull();
+  expect(Object.keys((await asSales.query(api.visits.listMine, {}))[0])).not.toContain("clientId");
+});

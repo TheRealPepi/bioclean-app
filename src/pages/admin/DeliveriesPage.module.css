@@ -11,6 +11,21 @@
   padding: 16px;
 }
 
+/* Entregas, with its client filter: one more control than the columns above.
+   Before the media queries, so the narrow layouts below still apply. */
+.filtersClient {
+  grid-template-columns: 150px 150px minmax(0, 1fr) minmax(0, 1.2fr) 140px minmax(0, 1.2fr);
+}
+
+/* Visitas has seven controls: two rows of four, the search taking two. */
+.filtersVisits {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.filtersVisits .search {
+  grid-column: span 2;
+}
+
 .chips {
   display: flex;
   flex-wrap: wrap;
