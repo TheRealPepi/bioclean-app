@@ -4,6 +4,7 @@ import { PhotoCapture } from "../../components/PhotoCapture";
 import { FullScreenSpinner } from "../../components/Spinner";
 import { WizardFrame } from "../../components/WizardFrame";
 import { isoDate } from "../../lib/dates";
+import type { DoneState } from "../../lib/fieldHome";
 import {
   hasDeparted,
   isActive,
@@ -88,7 +89,10 @@ export function VisitWizard({ me }: { me: Me }) {
       setBusy(false);
       return;
     }
-    navigate("/", { replace: true, state: { saved: v.clientName, queued: !online } });
+    navigate("/", {
+      replace: true,
+      state: { done: "report", name: v.clientName, queued: !online } satisfies DoneState,
+    });
   }
 
   // Never silently disabled: a tap with something missing says what.

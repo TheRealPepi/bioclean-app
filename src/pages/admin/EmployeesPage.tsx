@@ -59,8 +59,10 @@ export function EmployeesPage() {
 
   if (data === undefined) return <CenteredSpinner />;
 
+  // One row for each type of work: who both delivers and visits has two.
   const counts = { driver: 0, sales: 0 };
   for (const employee of data.employees) counts[employee.type]++;
+  const people = new Set(data.employees.map((e) => e._id)).size;
   const present = TYPE_ORDER.filter((type) => counts[type] > 0);
 
   // With only drivers or only salespeople there is nothing to choose between.
@@ -72,7 +74,9 @@ export function EmployeesPage() {
   const view = selected ?? (present.length === 1 ? present[0] : null);
 
   const employees = selected ? data.employees.filter((e) => e.type === selected) : data.employees;
-  const pending = selected ? data.pending.filter((p) => p.role === selected) : data.pending;
+  const pending = selected
+    ? data.pending.filter((p) => p.role === selected || p.role === "driverSales")
+    : data.pending;
 
   const open = (employee: (typeof employees)[number]) => {
     const today = isoDate();
@@ -96,7 +100,7 @@ export function EmployeesPage() {
           className={styles.typeChips}
           label="Filtrar por tipo de empleado"
           allLabel="Todos"
-          total={data.employees.length}
+          total={people}
           options={TYPE_ORDER.map((type) => ({
             key: type,
             label: TYPES[type].chip,
@@ -123,7 +127,7 @@ export function EmployeesPage() {
             <tbody>
               {employees.map((e) => (
                 <tr
-                  key={e._id}
+                  key={`${e._id}:${e.type}`}
                   className={styles.clickable}
                   tabIndex={0}
                   title={TYPES[e.type].linkTitle}
@@ -139,7 +143,7 @@ export function EmployeesPage() {
                       )}
                       <div>
                         <strong>{e.name}</strong>
-                        {/* In a list of one type, only for someone of another role (the office covering a delivery). */}
+                        {/* In a list of one type, only for someone of another role (the office covering a delivery, or who does both). */}
                         {e.role !== view && <span className={styles.sub}>{ROLE_LABELS[e.role]}</span>}
                       </div>
                     </div>

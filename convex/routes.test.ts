@@ -2,7 +2,7 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import { MAX_ROUTE_STOPS, ROUTE_KEEP_MS, ROUTE_TTL_MS } from "./lib/routes";
-import { FAR, HERE, SALES_EMAIL, setup, setupVisits } from "./test.setup";
+import { DRIVER_EMAIL, FAR, HERE, SALES_EMAIL, setup, setupVisits } from "./test.setup";
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
@@ -348,4 +348,66 @@ test("someone from the office who also delivers gets their route as a driver doe
     await deliveryArgs({ clientId: hotel, clientName: "", invoice: "F-1" }),
   );
   expect((await mine())[0].stops).toMatchObject([{ done: true, delivered: true }]);
+});
+
+test("someone who both delivers and visits has routes of either kind, as the office chose", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  const { asAdmin, asDriver, driverId, otherDriverId, memberId, client, deliveryArgs, arrivalArgs } =
+    await setupVisits();
+  await asAdmin.mutation(api.members.setRole, {
+    memberId: await memberId(DRIVER_EMAIL),
+    role: "driverSales",
+  });
+  const hotel = await client("HOTEL", HERE);
+  const route = { driverId, stops: [{ clientId: hotel }], returnToBase: false };
+
+  // Their role doesn't say which kind: the office has to (an old tab doesn't).
+  await expect(asAdmin.mutation(api.routes.create, route)).rejects.toThrow("Elige el tipo de ruta");
+  const deliveries = await asAdmin.mutation(api.routes.create, { ...route, kind: "deliveries" });
+  vi.setSystemTime(Date.now() + HOUR_MS);
+  const visits = await asAdmin.mutation(api.routes.create, { ...route, kind: "visits" });
+
+  // Both are theirs, newest first, and each is ticked off by its own work.
+  const mine = async () =>
+    (await asDriver.query(api.routes.listMine, {})).map((r) => [r.kind, r.stops[0].done]);
+  expect(await mine()).toEqual([
+    ["visits", false],
+    ["deliveries", false],
+  ]);
+  vi.setSystemTime(Date.now() + HOUR_MS);
+  await asDriver.mutation(
+    api.visits.record,
+    arrivalArgs({ clientId: hotel, clientName: "HOTEL", type: "cliente_actual", arrivedAt: Date.now() }),
+  );
+  expect(await mine()).toEqual([
+    ["visits", true],
+    ["deliveries", false],
+  ]);
+  await asDriver.mutation(
+    api.deliveries.create,
+    await deliveryArgs({ clientId: hotel, clientName: "", invoice: "F-1" }),
+  );
+  expect(await mine()).toEqual([
+    ["visits", true],
+    ["deliveries", true],
+  ]);
+
+  // Editing a route keeps the kind it is sent with, and nothing sent is still asked.
+  const kindOf = async (routeId: typeof visits) =>
+    (await asAdmin.query(api.routes.listAdmin, {})).find((r) => r._id === routeId)!.kind;
+  await asAdmin.mutation(api.routes.update, { ...route, routeId: deliveries, kind: "deliveries" });
+  expect(await kindOf(deliveries)).toBe("deliveries");
+  await expect(
+    asAdmin.mutation(api.routes.update, { ...route, routeId: deliveries }),
+  ).rejects.toThrow("Elige el tipo de ruta");
+
+  // For anyone else the kind is what their role does, whatever is sent.
+  await asAdmin.mutation(api.routes.update, {
+    ...route,
+    routeId: visits,
+    driverId: otherDriverId,
+    kind: "visits",
+  });
+  expect(await kindOf(visits)).toBe("deliveries");
+  expect(await mine()).toEqual([["deliveries", true]]);
 });

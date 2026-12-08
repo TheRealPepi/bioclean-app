@@ -157,9 +157,12 @@ function RouteBuilder({ template, routeId }: { template?: RouteTemplate; routeId
   }, [baseKey, returnToBase, stopsKey, clients === undefined]);
 
   const drivers = driverData?.drivers;
-  // Everyone a route can be for: nobody is in both lists.
+  // Everyone a route can be for, once each: who both delivers and visits is in both lists.
   const assignees = useMemo(
-    () => (drivers && salespeople ? [...drivers, ...salespeople] : undefined),
+    () =>
+      drivers && salespeople
+        ? [...drivers, ...salespeople.filter((s) => !drivers.some((d) => d._id === s._id))]
+        : undefined,
     [drivers, salespeople],
   );
   useEffect(() => {
@@ -347,6 +350,8 @@ function RouteBuilder({ template, routeId }: { template?: RouteTemplate; routeId
     try {
       const fields = {
         driverId: assigneeId as Id<"users">,
+        // What the server goes by for someone who both delivers and visits.
+        ...(kind ? { kind } : {}),
         stops: stops.map((c) => ({
           clientId: c._id,
           ...(c.custom ? { location: c.location } : {}),
@@ -373,14 +378,16 @@ function RouteBuilder({ template, routeId }: { template?: RouteTemplate; routeId
     salespeople,
     pickedKind,
     assigneeId,
+    routeKind: template?.kind,
   });
   const copy = ROUTE_KIND_COPY[kind ?? "deliveries"];
   const who = copy.role.toLowerCase();
 
   const chooseKind = (next: RouteKind) => {
     setPickedKind(next);
-    // The person chosen was of the other type.
-    setAssigneeId(onlyAssignee(next === "visits" ? salespeople : drivers));
+    // The person chosen stays if they do that too; otherwise they were of the other type.
+    const people = next === "visits" ? salespeople : drivers;
+    setAssigneeId((id) => (people.some((p) => p._id === id) ? id : onlyAssignee(people)));
   };
   // Without the Google key there's no map to search or click on.
   const hasMap = googleMapsKey !== null;

@@ -32,6 +32,34 @@ test("the type of route is only asked of a company with both drivers and salespe
   expect(ask("deliveries", "beto")).toMatchObject({ kind: "deliveries", chosen: true });
 });
 
+test("someone who both delivers and visits doesn't say the type of their route", () => {
+  // Carla does both: she is in both lists.
+  const drivers = [ANA, CARLA];
+  const salespeople = [CARLA];
+  const ask = (
+    pickedKind: "deliveries" | "visits" | null,
+    routeKind: "deliveries" | "visits" | null = null,
+  ) => routeAssignment({ drivers, salespeople, pickedKind, assigneeId: "carla", routeKind });
+
+  // A new route for her: the office picks the type.
+  expect(ask(null)).toEqual({ bothKinds: true, kind: null, people: [], chosen: false });
+  expect(ask("deliveries")).toMatchObject({ kind: "deliveries", people: drivers, chosen: true });
+  expect(ask("visits")).toMatchObject({ kind: "visits", people: salespeople, chosen: true });
+  // Editing one of hers: it stays of what it was, until the office picks another.
+  expect(ask(null, "deliveries")).toMatchObject({ kind: "deliveries", chosen: true });
+  expect(ask(null, "visits")).toMatchObject({ kind: "visits", chosen: true });
+  expect(ask("visits", "deliveries")).toMatchObject({ kind: "visits", chosen: true });
+  // Someone who only delivers says it, whatever the route was before.
+  expect(
+    routeAssignment({ drivers, salespeople, pickedKind: null, assigneeId: "ana", routeKind: "visits" }),
+  ).toMatchObject({ kind: "deliveries", chosen: true });
+
+  // A company whose only person in the field does both is asked too.
+  expect(
+    routeAssignment({ drivers: [CARLA], salespeople: [CARLA], pickedKind: null, assigneeId: "carla" }),
+  ).toMatchObject({ bothKinds: true, kind: null });
+});
+
 test("with only drivers or only salespeople the route is theirs", () => {
   const onlyDrivers = routeAssignment({ drivers: [ANA], salespeople: [], pickedKind: null, assigneeId: "" });
   expect(onlyDrivers).toEqual({ bothKinds: false, kind: "deliveries", people: [ANA], chosen: false });

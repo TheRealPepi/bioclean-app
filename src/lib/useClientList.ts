@@ -16,17 +16,23 @@ export type CachedClients<List> = {
 /**
  * Subscribes to a list of clients for as long as the app is open, so it's
  * downloaded to the phone as soon as there's signal (not only when a wizard
- * happens to be opened) and is available later without signal.
+ * happens to be opened) and is available later without signal. With "skip",
+ * for someone who doesn't use that list, there is none.
  */
 export function useCachedClients<Query extends FunctionReference<"query">>(
   query: Query,
-  args: Query["_args"],
+  args: Query["_args"] | "skip",
   cacheKey: string,
 ): CachedClients<FunctionReturnType<Query>> {
   const syncedKey = `${cacheKey}SyncedAt`;
+  const skip = args === "skip";
   const live = useQuery(query, args);
-  const [cached] = useState(() => readCache<FunctionReturnType<Query>>(cacheKey));
-  const [syncedAt, setSyncedAt] = useState(() => readCache<number>(syncedKey));
+  const [cached] = useState(() =>
+    skip ? undefined : readCache<FunctionReturnType<Query>>(cacheKey),
+  );
+  const [syncedAt, setSyncedAt] = useState(() =>
+    skip ? undefined : readCache<number>(syncedKey),
+  );
 
   useEffect(() => {
     if (live === undefined) return;
@@ -42,8 +48,9 @@ export function useCachedClients<Query extends FunctionReference<"query">>(
 export type ClientList = FunctionReturnType<typeof api.clients.list>;
 export type ClientListState = CachedClients<ClientList>;
 
-/** The clients a driver can deliver to. */
-export const useClientList = (): ClientListState => useCachedClients(api.clients.list, {}, "clients");
+/** The clients a driver can deliver to; none for who doesn't deliver (`enabled`). */
+export const useClientList = (enabled = true): ClientListState =>
+  useCachedClients(api.clients.list, enabled ? {} : "skip", "clients");
 
 /**
  * The list to pick from, plus the new names typed in what is still waiting to

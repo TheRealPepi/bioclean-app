@@ -18,6 +18,7 @@ export const ROLE_LABELS: Record<Role, string> = {
   office: "Oficina",
   driver: "Chofer",
   sales: "Vendedor",
+  driverSales: "Chofer y vendedor",
 };
 
 /** What each role can do, as the users page explains it. */
@@ -27,16 +28,21 @@ export const ROLE_HELP: Record<Role, string> = {
   office: "El trabajo diario: entregas, rutas, clientes, vehículos y pagos.",
   driver: "Registra entregas desde su teléfono y ve sus rutas.",
   sales: "Registra sus visitas a clientes y prospectos desde su teléfono y ve sus rutas.",
+  driverSales: "Las dos cosas: registra entregas y visitas desde su teléfono.",
 };
 
+/** What someone registers from the phone app: deliveries, visits or both. */
+export type FieldWork = { deliver: boolean; visit: boolean };
+
 /**
- * Which phone app someone works in, away from the office and often from the
- * signal: the salesperson's, the driver's, or none. Theirs is the profile and
- * the data the phone keeps for when there is no signal.
+ * What someone does in the phone app, away from the office and often from the
+ * signal, or null for who doesn't work there. Theirs is the profile and the
+ * data the phone keeps for when there is no signal.
  */
-export function fieldApp(me: Pick<Me, "can"> | null | undefined): "sales" | "driver" | null {
-  if (me?.can.includes("visit")) return "sales";
-  return me?.can.includes("deliver") ? "driver" : null;
+export function fieldWork(me: Pick<Me, "can"> | null | undefined): FieldWork | null {
+  const deliver = me?.can.includes("deliver") ?? false;
+  const visit = me?.can.includes("visit") ?? false;
+  return deliver || visit ? { deliver, visit } : null;
 }
 
 /** The member `users.me` describes, or null for someone who isn't in a company. */

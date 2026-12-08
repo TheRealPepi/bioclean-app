@@ -78,9 +78,9 @@ export const me = query({
 });
 
 /**
- * Everyone in the company who registers deliveries (the drivers, plus anyone
- * from the office who has delivered), and the drivers who were given access
- * but have never signed in.
+ * Everyone in the company who registers deliveries (the drivers, those who
+ * also visit, plus anyone from the office who has delivered), and the drivers
+ * who were given access but have never signed in.
  */
 export const listDrivers = query({
   args: {},
@@ -94,13 +94,15 @@ export const listDrivers = query({
       // Not even one who delivered before: a salesperson's routes are of visits,
       // and the route builder lists them apart (`listSalespeople`).
       if (member.role === "sales") continue;
+      // A driver, or someone who both delivers and visits.
+      const delivers = capabilitiesFor(member.role).includes("deliver");
       const user = await userByEmail(ctx, member.email);
       if (!user) {
-        if (member.role === "driver") pendingEmails.push(member.email);
+        if (delivers) pendingEmails.push(member.email);
         continue;
       }
       const { count, lastAt } = await deliveryStats(ctx, companyId, user._id);
-      if (member.role !== "driver" && count === 0) continue;
+      if (!delivers && count === 0) continue;
       drivers.push({
         _id: user._id,
         name: displayName(user),
@@ -117,12 +119,18 @@ export const listDrivers = query({
   },
 });
 
+/** The roles of who works outside the office, on the phone. */
+type FieldRole = Extract<Role, "driver" | "sales" | "driverSales">;
+const isFieldRole = (role: Role): role is FieldRole =>
+  role === "driver" || role === "sales" || role === "driverSales";
+
 /**
- * The Empleados page: the people who work outside the office, each with one
- * type that says what they are counted by. A salesperson by their visits; a
- * driver, and anyone from the office who has delivered, by their deliveries.
- * What someone did under a role they no longer have isn't counted. Plus the
- * drivers and salespeople who were given access but have never signed in.
+ * The Empleados page: the people who work outside the office, one row for each
+ * type of work they do, which says what that row counts. A salesperson by
+ * their visits; a driver, and anyone from the office who has delivered, by
+ * their deliveries; someone who does both has a row of each. What someone did
+ * under a role they no longer have isn't counted. Plus the drivers and
+ * salespeople who were given access but have never signed in.
  */
 export const listEmployees = query({
   args: {},
@@ -131,30 +139,38 @@ export const listEmployees = query({
     const members = await companyMembers(ctx, companyId);
 
     const employees = [];
-    const pending: { email: string; role: "driver" | "sales" }[] = [];
+    const pending: { email: string; role: FieldRole }[] = [];
     for (const member of members) {
       const role: Role = member.role;
-      const type: "driver" | "sales" = role === "sales" ? "sales" : "driver";
+      const can = capabilitiesFor(role);
+      // Whose home screen is a phone app; the office only counts once it has delivered.
+      const inTheField = can.includes("deliver") || can.includes("visit");
       const user = await userByEmail(ctx, member.email);
       if (!user) {
-        if (role === "driver" || role === "sales") pending.push({ email: member.email, role });
+        if (isFieldRole(role)) pending.push({ email: member.email, role });
         continue;
       }
-      const stats =
-        type === "sales"
-          ? await visitStats(ctx, companyId, user._id)
-          : await deliveryStats(ctx, companyId, user._id);
-      if (role !== "driver" && role !== "sales" && stats.count === 0) continue;
-      employees.push({
-        _id: user._id,
-        name: displayName(user),
-        email: user.email ?? null,
-        image: user.image ?? null,
-        role,
-        type,
-        activityCount: stats.count,
-        lastActivityAt: stats.lastAt,
-      });
+      const types: ("driver" | "sales")[] = [
+        ...(can.includes("deliver") || !can.includes("visit") ? (["driver"] as const) : []),
+        ...(can.includes("visit") ? (["sales"] as const) : []),
+      ];
+      for (const type of types) {
+        const stats =
+          type === "sales"
+            ? await visitStats(ctx, companyId, user._id)
+            : await deliveryStats(ctx, companyId, user._id);
+        if (!inTheField && stats.count === 0) continue;
+        employees.push({
+          _id: user._id,
+          name: displayName(user),
+          email: user.email ?? null,
+          image: user.image ?? null,
+          role,
+          type,
+          activityCount: stats.count,
+          lastActivityAt: stats.lastAt,
+        });
+      }
     }
     employees.sort(byName);
     pending.sort((a, b) => a.email.localeCompare(b.email));
@@ -164,8 +180,8 @@ export const listEmployees = query({
 });
 
 /**
- * The company's salespeople who have signed in, for the filter of the visits
- * table and to give them routes.
+ * The company's salespeople who have signed in (also those who deliver too),
+ * for the filter of the visits table and to give them routes.
  */
 export const listSalespeople = query({
   args: {},
@@ -174,7 +190,7 @@ export const listSalespeople = query({
     const members = await companyMembers(ctx, companyId);
     const salespeople = [];
     for (const member of members) {
-      if (member.role !== "sales") continue;
+      if (!capabilitiesFor(member.role).includes("visit")) continue;
       const user = await userByEmail(ctx, member.email);
       if (user) salespeople.push({ _id: user._id, name: displayName(user) });
     }

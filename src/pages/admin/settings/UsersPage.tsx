@@ -12,7 +12,13 @@ import styles from "./Settings.module.css";
 type Member = FunctionReturnType<typeof api.members.list>[number];
 
 /** The roles an admin can give. The owner is whoever created the company. */
-const ASSIGNABLE = ["admin", "office", "driver", "sales"] as const satisfies readonly Role[];
+const ASSIGNABLE = [
+  "admin",
+  "office",
+  "driver",
+  "sales",
+  "driverSales",
+] as const satisfies readonly Role[];
 type Assignable = (typeof ASSIGNABLE)[number];
 
 function RoleSelect({

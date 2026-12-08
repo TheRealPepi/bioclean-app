@@ -81,7 +81,12 @@ export const memberRole = v.union(
   v.literal("office"),
   v.literal("driver"),
   v.literal("sales"),
+  // Both of the above: delivers and visits.
+  v.literal("driverSales"),
 );
+
+/** What is done at each stop of a route (see `convex/lib/routes.ts`). */
+export const routeKind = oneOf(ROUTE_KINDS);
 
 /** Who the salesperson went to see. */
 export const visitType = oneOf(VISIT_TYPES);
@@ -186,9 +191,10 @@ export default defineSchema({
     // Who the route is for. Named from when only drivers had routes.
     driverId: v.id("users"),
     driverName: v.string(),
-    // What is done at each stop, from that person's role when the route was
-    // saved. Absent on routes from before salespeople had them: deliveries.
-    kind: v.optional(oneOf(ROUTE_KINDS)),
+    // What is done at each stop: what that person's role does or, for someone
+    // who both delivers and visits, what the office chose. Absent on routes
+    // from before salespeople had them: deliveries.
+    kind: v.optional(routeKind),
     // In visit order.
     stops: v.array(routeStop),
     // The base when the route was created.

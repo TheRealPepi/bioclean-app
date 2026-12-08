@@ -12,6 +12,7 @@ import {
   type Role,
 } from "./lib/access";
 import { isValidPoint, type Point } from "./lib/geo";
+import { routeKind as routeKindValidator } from "./schema";
 import {
   MAX_ROUTE_STOPS,
   ROUTE_KEEP_MS,
@@ -20,9 +21,15 @@ import {
   type RouteKind,
 } from "./lib/routes";
 
-/** What someone does at the stops of their routes: a salesperson visits, anyone else delivers. */
-const routeKindFor = (role: Role): RouteKind =>
-  capabilitiesFor(role).includes("visit") ? "visits" : "deliveries";
+/**
+ * What someone can do at the stops of their routes: a salesperson visits,
+ * anyone else delivers, and someone with both roles has routes of either kind.
+ */
+function routeKindsFor(role: Role): RouteKind[] {
+  const can = capabilitiesFor(role);
+  if (!can.includes("visit")) return ["deliveries"];
+  return can.includes("deliver") ? ["visits", "deliveries"] : ["visits"];
+}
 
 /**
  * Whether a stop is done: there is a delivery to that client since the route
@@ -89,16 +96,17 @@ export const listAdmin = query({
 });
 
 /**
- * The caller's latest routes, of the kind they work: visits for a salesperson,
- * deliveries for anyone else (a route from before they changed role is not
- * theirs to do). Expired ones are included: a query can't watch the clock, so
- * the phone hides them by `expiresAt` (also without signal).
+ * The caller's latest routes, of the kinds they work: visits for a
+ * salesperson, deliveries for anyone else, both for who does both (a route
+ * from before they changed role is not theirs to do). Expired ones are
+ * included: a query can't watch the clock, so the phone hides them by
+ * `expiresAt` (also without signal).
  */
 export const listMine = query({
   args: {},
   handler: async (ctx) => {
     const { user, role, companyId } = await requireUser(ctx);
-    const mine = routeKindFor(role);
+    const mine = routeKindsFor(role);
     const routes = await ctx.db
       .query("routes")
       .withIndex("by_company_driver", (q) =>
@@ -107,7 +115,9 @@ export const listMine = query({
       .order("desc")
       .take(5);
     const result = await Promise.all(
-      routes.filter((route) => routeKind(route) === mine).map((route) => withProgress(ctx, route)),
+      routes
+        .filter((route) => mine.includes(routeKind(route)))
+        .map((route) => withProgress(ctx, route)),
     );
     return result.map(({ stops, ...route }) => ({
       ...route,
@@ -119,6 +129,9 @@ export const listMine = query({
 
 const routeArgs = {
   driverId: v.id("users"),
+  // Only counts for someone who both delivers and visits; anyone else's
+  // routes are of what their role does.
+  kind: v.optional(routeKindValidator),
   // In visit order.
   stops: v.array(
     v.object({
@@ -136,6 +149,7 @@ async function routeFields(
   companyId: Id<"companies">,
   args: {
     driverId: Id<"users">;
+    kind?: RouteKind;
     stops: { clientId: Id<"clients">; location?: Point }[];
     returnToBase: boolean;
   },
@@ -149,7 +163,11 @@ async function routeFields(
   if (!driver || membership?.companyId !== companyId) {
     throw new ConvexError("Esa persona ya no tiene acceso a la app. Elige otra.");
   }
-  const kind = routeKindFor(membership.role);
+  const kinds = routeKindsFor(membership.role);
+  // An office tab from before someone could do both doesn't say which: asking
+  // beats guessing, which would hand them a route of the other kind.
+  const kind = kinds.length === 1 ? kinds[0] : kinds.find((k) => k === args.kind);
+  if (!kind) throw new ConvexError("Elige el tipo de ruta. Si no aparece, recarga la página.");
   if (clientIds.length === 0) throw new ConvexError("Elige al menos un cliente.");
   if (clientIds.length > MAX_ROUTE_STOPS) {
     throw new ConvexError(`Una ruta puede tener hasta ${MAX_ROUTE_STOPS} paradas.`);
@@ -201,7 +219,8 @@ export const create = mutation({
  * Changes a route its driver or salesperson still sees. It stays the same
  * route: it expires when it was going to, and the stops already done still
  * count (they're measured from when the route was created). Given to someone
- * of the other role it changes kind, and its stops are then counted from the
+ * of the other role it changes kind, as it does when the office changes the
+ * kind for someone who does both, and its stops are then counted from the
  * other records.
  */
 export const update = mutation({

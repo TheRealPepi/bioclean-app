@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { memberFrom, upgradeCachedMe } from "./me";
+import { fieldWork, memberFrom, upgradeCachedMe } from "./me";
 
 const COMPANY = {
   _id: "company1",
@@ -83,4 +83,21 @@ test("anything else on the phone is not a profile", () => {
 test("a salesperson's stored profile opens their app", () => {
   const sales = { ...DRIVER, role: null, memberRole: "sales", can: ["visit"] };
   expect(upgradeCachedMe(sales)).toMatchObject({ memberRole: "sales", can: ["visit"], company: COMPANY });
+});
+
+test("the phone app is for who delivers, visits or both", () => {
+  expect(fieldWork({ can: ["deliver"] })).toEqual({ deliver: true, visit: false });
+  expect(fieldWork({ can: ["visit"] })).toEqual({ deliver: false, visit: true });
+  expect(fieldWork({ can: ["deliver", "visit"] })).toEqual({ deliver: true, visit: true });
+  // The office has its own app, and never works without signal.
+  expect(fieldWork({ can: ["office", "manageUsers", "manageCompany"] })).toBeNull();
+  expect(fieldWork({ can: [] })).toBeNull();
+  expect(fieldWork(null)).toBeNull();
+});
+
+test("the stored profile of someone who delivers and visits opens both", () => {
+  const both = { ...DRIVER, memberRole: "driverSales", can: ["deliver", "visit"] };
+  expect(fieldWork(upgradeCachedMe(both))).toEqual({ deliver: true, visit: true });
+  // One stored before they were given the second role opens what they did then.
+  expect(fieldWork(upgradeCachedMe(DRIVER))).toEqual({ deliver: true, visit: false });
 });

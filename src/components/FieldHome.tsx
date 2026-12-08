@@ -4,9 +4,9 @@ import styles from "./FieldHome.module.css";
 import { UploadIcon } from "./Icons";
 import { Spinner } from "./Spinner";
 
-// What the home screens of the phone apps share (the driver's and the
-// salesperson's): what is on the phone for when there is no signal, and what
-// is on it still waiting to upload.
+// What the deliveries and the visits share in the phone app's home screen:
+// what is on the phone for when there is no signal, and what is on it still
+// waiting to upload.
 
 /** Lets them check, before leaving the signal area, that the client list is on the phone. */
 export function ClientListInfo({
@@ -45,8 +45,12 @@ export function ClientListInfo({
   );
 }
 
-/** "Por subir": what is saved on the phone and hasn't reached the server, one `WaitingItem` each. */
+/**
+ * "Por subir": what is saved on the phone and hasn't reached the server, one
+ * `WaitingItem` each. With another `title` for who has two of these lists.
+ */
 export function WaitingSection({
+  title = "Por subir",
   count,
   online,
   uploading,
@@ -54,6 +58,7 @@ export function WaitingSection({
   onSync,
   children,
 }: {
+  title?: string;
   count: number;
   online: boolean;
   /** One of them is going up right now. */
@@ -67,7 +72,9 @@ export function WaitingSection({
   return (
     <>
       <div className={styles.sectionHeader}>
-        <h2 className={styles.sectionTitle}>Por subir · {count}</h2>
+        <h2 className={styles.sectionTitle}>
+          {title} · {count}
+        </h2>
         {online && (hasFailed || !uploading) && (
           <button type="button" className="btn btn-ghost" onClick={onSync}>
             <UploadIcon size={18} /> {hasFailed ? "Reintentar" : "Subir ahora"}

@@ -5,6 +5,7 @@ import { normalizeKey } from "../../../convex/lib/text";
 import { ClientCombobox } from "../../components/ClientCombobox";
 import { FullScreenSpinner } from "../../components/Spinner";
 import { WizardFrame } from "../../components/WizardFrame";
+import type { DoneState } from "../../lib/fieldHome";
 import { canArrive } from "../../lib/localVisit";
 import { useOnline } from "../../lib/useOnline";
 import { withPendingProspects, type VisitClientList } from "../../lib/useVisitClientList";
@@ -86,7 +87,10 @@ export function CheckInWizard({ clients }: { clients: VisitClientList | undefine
       setBusy(false);
       return;
     }
-    navigate("/", { replace: true, state: started ? { arrived: draft.clientName } : null });
+    navigate("/", {
+      replace: true,
+      state: started ? ({ done: "arrival", name: draft.clientName } satisfies DoneState) : null,
+    });
   }
 
   // Never silently disabled: a tap with something missing says what.

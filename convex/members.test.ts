@@ -318,3 +318,58 @@ test("only salespeople who have signed in can be given a route or filtered by", 
   await asAdmin.mutation(api.members.remove, { memberId: await memberId(OTHER_SALES_EMAIL) });
   expect(await names()).toEqual(["Ana Vendedora"]);
 });
+
+test("an admin makes someone both a driver and a salesperson, who then does both", async () => {
+  const { asAdmin, asDriver, memberId, deliveryArgs, visitArgs } = await setupVisits();
+  const drivers = async () => await asAdmin.query(api.users.listDrivers, {});
+  const salespeople = async () =>
+    (await asAdmin.query(api.users.listSalespeople, {})).map((s) => s.name);
+  const employees = async () => await asAdmin.query(api.users.listEmployees, {});
+
+  await asAdmin.mutation(api.members.setRole, {
+    memberId: await memberId(DRIVER_EMAIL),
+    role: "driverSales",
+  });
+  expect(await asDriver.query(api.users.me)).toMatchObject({
+    // App versions from before companies know them as the driver they also are.
+    role: "driver",
+    memberRole: "driverSales",
+    can: ["deliver", "visit"],
+  });
+  // Listed between the drivers and the salespeople.
+  expect((await asAdmin.query(api.members.list, {})).map((m) => m.role)).toEqual([
+    "owner",
+    "admin",
+    "office",
+    "driver",
+    "driverSales",
+    "sales",
+    "sales",
+  ]);
+
+  // Offered for routes of either kind, before having visited anyone.
+  expect((await drivers()).drivers.map((d) => d.name)).toEqual(["Chofer Dos", "Chofer Uno"]);
+  expect(await salespeople()).toEqual(["Chofer Uno", "Vendedor Dos", "Vendedora Uno"]);
+
+  // They register both, each with the list of clients it picks from.
+  await asDriver.mutation(api.deliveries.create, await deliveryArgs({ invoice: "F-1" }));
+  await asDriver.mutation(api.visits.report, await visitArgs());
+  await asDriver.query(api.clients.list, {});
+  await asDriver.query(api.clients.listForVisits, {});
+  expect(await asDriver.query(api.deliveries.listMine, { since: 0 })).toHaveLength(1);
+  expect(await asDriver.query(api.visits.listMine, {})).toHaveLength(1);
+
+  // In Empleados they count once for each: by their deliveries and by their visits.
+  expect((await employees()).employees.filter((e) => e.name === "Chofer Uno")).toMatchObject([
+    { role: "driverSales", type: "driver", activityCount: 1 },
+    { role: "driverSales", type: "sales", activityCount: 1 },
+  ]);
+
+  // Someone given both who hasn't signed in is pending as a driver too.
+  await asAdmin.mutation(api.members.add, { email: "ambos@example.com", role: "driverSales" });
+  expect((await employees()).pending).toEqual([{ email: "ambos@example.com", role: "driverSales" }]);
+  expect((await drivers()).pendingEmails).toEqual(["ambos@example.com"]);
+
+  // Doing both is still not the office.
+  await expect(asDriver.query(api.users.listEmployees, {})).rejects.toThrow("Solo el administrador");
+});

@@ -21,12 +21,15 @@ export function RouteCard({
   waiting,
   onRegister,
   blocked,
+  named,
 }: {
   route: MyRoute;
   waiting: RouteWaiting[];
   onRegister: (stop: RouteStop) => void;
   /** Why no stop can be registered right now, shown in place of the button. */
   blocked?: string;
+  /** Says what the route is of, for who has routes of deliveries and of visits. */
+  named?: boolean;
 }) {
   const [openId, setOpenId] = useState<string | null>(null);
   // A route kept on the phone by a version from before visit routes has no `kind`.
@@ -55,7 +58,7 @@ export function RouteCard({
     <section>
       <div className={styles.header}>
         <h2 className={styles.title}>
-          Tu ruta · {done} de {stops.length}
+          Tu ruta{named ? ` de ${copy.label.toLowerCase()}` : ""} · {done} de {stops.length}
         </h2>
         <span className={styles.expires}>Vence {expires}</span>
       </div>

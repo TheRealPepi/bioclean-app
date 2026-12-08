@@ -21,7 +21,7 @@ export const withPendingProspects = (
 
 /**
  * The clients and prospects a salesperson can pick. The same as `useClientList`
- * for drivers, who don't see the prospects.
+ * for drivers, who don't see the prospects. None for who doesn't visit (`enabled`).
  */
-export const useVisitClientList = (): VisitClientListState =>
-  useCachedClients(api.clients.listForVisits, {}, "visitClients");
+export const useVisitClientList = (enabled = true): VisitClientListState =>
+  useCachedClients(api.clients.listForVisits, enabled ? {} : "skip", "visitClients");

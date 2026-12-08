@@ -5,7 +5,7 @@ import type { QueryCtx } from "../_generated/server";
 import { cleanEmail } from "./text";
 
 // Who can do what. A person has access when their Google account's email is a
-// member of a company (`members` table), with one of five roles. Every public
+// member of a company (`members` table), with one role. Every public
 // function starts with one of the `require…` guards below, which also say which
 // company the caller belongs to; everything it then reads or writes is that
 // company's (`getOwned`, and indexes that start with `companyId`).
@@ -35,6 +35,7 @@ const CAPABILITIES: Record<Role, readonly Capability[]> = {
   office: ["office"],
   driver: ["deliver"],
   sales: ["visit"],
+  driverSales: ["deliver", "visit"],
 };
 
 /** Nothing for someone without a role, or with one this version doesn't know. */

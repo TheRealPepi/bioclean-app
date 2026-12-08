@@ -14,6 +14,7 @@ import {
   saveDraft,
   type Draft,
 } from "../../lib/draft";
+import type { DoneState } from "../../lib/fieldHome";
 import type { Me } from "../../lib/me";
 import { readCache, writeCache } from "../../lib/offlineCache";
 import { PhotoReadError } from "../../lib/outbox";
@@ -123,7 +124,10 @@ export function NewDeliveryWizard({
       writeCache(lastVehicleKey(me._id), { _id: d.vehicleId, name: d.vehicleName });
     }
     await clearDraft(me._id);
-    navigate("/", { replace: true, state: { saved: d.clientName, queued: !online } });
+    navigate("/", {
+      replace: true,
+      state: { done: "delivery", name: d.clientName, queued: !online } satisfies DoneState,
+    });
   }
 
   const forClient = step.key === "signature";

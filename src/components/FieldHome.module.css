@@ -97,10 +97,23 @@
   color: var(--muted);
 }
 
-.fab {
+/* Room for the second button of who both delivers and visits. */
+.pageTwoButtons {
+  padding-bottom: calc(192px + var(--safe-bottom));
+}
+
+/* The buttons that start a delivery or a visit: one, or one above the other. */
+.fabs {
   position: fixed;
   right: 20px;
   bottom: calc(24px + var(--safe-bottom));
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+.fab {
   display: inline-flex;
   align-items: center;
   gap: 10px;

@@ -24,7 +24,14 @@ export const companyMembers = (ctx: QueryCtx, companyId: Id<"companies">) =>
     .collect();
 
 /** The order the users list shows the roles in. A record, so a new role can't be left out. */
-const ROLE_RANK: Record<Role, number> = { owner: 0, admin: 1, office: 2, driver: 3, sales: 4 };
+const ROLE_RANK: Record<Role, number> = {
+  owner: 0,
+  admin: 1,
+  office: 2,
+  driver: 3,
+  driverSales: 4,
+  sales: 5,
+};
 
 export const list = query({
   args: {},

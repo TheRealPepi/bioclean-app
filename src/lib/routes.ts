@@ -50,24 +50,29 @@ type Assignee = { _id: string; name: string };
  * (`pickedKind`), it is that of whoever the route is already for. `people` is
  * who a route of that kind can be for, and `chosen` whether the assignee is
  * one of them. A salesperson's route is one of visits: the server decides it
- * the same way, from their role.
+ * the same way, from their role. Someone who both delivers and visits is in
+ * both lists, and says nothing about the type: it is the one the route being
+ * edited already has (`routeKind`), or the office has to pick it.
  */
 export function routeAssignment({
   drivers,
   salespeople,
   pickedKind,
   assigneeId,
+  routeKind = null,
 }: {
   drivers: Assignee[];
   salespeople: Assignee[];
   pickedKind: RouteKind | null;
   assigneeId: string;
+  routeKind?: RouteKind | null;
 }): { bothKinds: boolean; kind: RouteKind | null; people: Assignee[]; chosen: boolean } {
   const groups: Record<RouteKind, Assignee[]> = { deliveries: drivers, visits: salespeople };
-  // Visits first: nobody is in both lists, and this is how the server reads a role.
   const has = (kind: RouteKind) => groups[kind].length > 0;
-  const kindOf = (id: string) =>
-    (["visits", "deliveries"] as const).find((kind) => groups[kind].some((p) => p._id === id)) ?? null;
+  const kindOf = (id: string) => {
+    const kinds = ROUTE_KINDS.filter((kind) => groups[kind].some((p) => p._id === id));
+    return kinds.length === 1 ? kinds[0] : (kinds.find((kind) => kind === routeKind) ?? null);
+  };
   const bothKinds = ROUTE_KINDS.every(has);
   const kind = bothKinds
     ? (pickedKind ?? kindOf(assigneeId))
@@ -124,6 +129,8 @@ type RouteShape = {
 /** What the builder starts from: "Usar de nuevo", or the route being edited. */
 export type RouteTemplate = {
   driverId: AdminRoute["driverId"];
+  /** What the route it comes from was of: what says it for someone who both delivers and visits. */
+  kind: RouteKind;
   /** In visit order. `location` only when the office set one for the route. */
   stops: { clientId: AdminRoute["stops"][number]["clientId"]; location?: Point }[];
   returnToBase: boolean;
@@ -131,6 +138,7 @@ export type RouteTemplate = {
 
 export const routeTemplate = (route: AdminRoute): RouteTemplate => ({
   driverId: route.driverId,
+  kind: route.kind,
   stops: route.stops.map((s) => ({
     clientId: s.clientId,
     ...(s.customLocation ? { location: s.location } : {}),

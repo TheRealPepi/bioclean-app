@@ -4,7 +4,8 @@ const HOUR_MS = 60 * 60 * 1000;
 
 /**
  * What is done at each stop, which follows from who the route is for: a
- * salesperson visits, anyone else delivers.
+ * salesperson visits, anyone else delivers. For someone who does both, the
+ * office says which when it makes the route.
  */
 export const ROUTE_KINDS = ["deliveries", "visits"] as const;
 export type RouteKind = (typeof ROUTE_KINDS)[number];

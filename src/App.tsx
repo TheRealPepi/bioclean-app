@@ -5,7 +5,7 @@ import { Navigate, Route, Routes } from "react-router-dom";
 import { api } from "../convex/_generated/api";
 import { CenteredSpinner, FullScreenSpinner } from "./components/Spinner";
 import { setTimeZone } from "./lib/dates";
-import { fieldApp, memberFrom, upgradeCachedMe, type Me } from "./lib/me";
+import { fieldWork, memberFrom, upgradeCachedMe, type Me } from "./lib/me";
 import { clearCache, readCache, writeCache } from "./lib/offlineCache";
 import { OutboxProvider } from "./lib/OutboxProvider";
 import { useClientList } from "./lib/useClientList";
@@ -24,16 +24,14 @@ import { SettingsLayout } from "./pages/admin/settings/SettingsLayout";
 import { UsersPage } from "./pages/admin/settings/UsersPage";
 import { VehiclesPage } from "./pages/admin/VehiclesPage";
 import { VisitsPage } from "./pages/admin/VisitsPage";
+import { FieldLayout } from "./components/FieldLayout";
 import { DeliveryPage } from "./pages/DeliveryPage";
-import { DriverHomePage } from "./pages/driver/DriverHomePage";
-import { DriverLayout } from "./pages/driver/DriverLayout";
 import { NewDeliveryWizard } from "./pages/driver/NewDeliveryWizard";
+import { FieldHomePage } from "./pages/field/FieldHomePage";
 import { CreateCompanyPage } from "./pages/login/CreateCompanyPage";
 import { LoginPage } from "./pages/login/LoginPage";
 import { NoAccessPage } from "./pages/login/NoAccessPage";
 import { UpdateAppPage } from "./pages/login/UpdateAppPage";
-import { SalesHomePage } from "./pages/sales/SalesHomePage";
-import { SalesLayout } from "./pages/sales/SalesLayout";
 import { CheckInWizard } from "./pages/sales/CheckInWizard";
 import { VisitWizard } from "./pages/sales/VisitWizard";
 import { VisitPage } from "./pages/VisitPage";
@@ -71,7 +69,7 @@ export default function App() {
     // What the phone keeps is the view of one company of someone who works
     // away from the signal: anything else (no access any more, an office role,
     // another company) starts clean.
-    const inTheField = fieldApp(member) !== null;
+    const inTheField = fieldWork(member) !== null;
     if (!inTheField || (stored && stored !== member?.company._id)) clearCache();
     if (inTheField) writeCache("me", result);
   }, [result]);
@@ -84,11 +82,7 @@ export default function App() {
       token !== null && cachedMe && tokenUserId(token) === cachedMe._id ? cachedMe : null;
     if (!offlineMe) return <FullScreenSpinner />;
     setTimeZone(offlineMe.company.timeZone);
-    return fieldApp(offlineMe) === "sales" ? (
-      <SalesApp me={offlineMe} />
-    ) : (
-      <DriverApp me={offlineMe} />
-    );
+    return <FieldApp me={offlineMe} />;
   }
   if (!isAuthenticated) return <LoginPage />;
 
@@ -109,9 +103,9 @@ export default function App() {
     case "office":
       return <OfficeApp me={me} />;
     case "driver":
-      return <DriverApp me={me} />;
     case "sales":
-      return <SalesApp me={me} />;
+    case "driverSales":
+      return <FieldApp me={me} />;
     default:
       // A role added after this copy of the app was installed.
       me.memberRole satisfies never;
@@ -164,36 +158,51 @@ function OfficeApp({ me }: { me: Me }) {
   );
 }
 
-function DriverApp({ me }: { me: Me }) {
-  const clientList = useClientList();
-  const vehicles = useVehicleList();
-  return (
-    <OutboxProvider me={me}>
-      <Routes key={me.company.timeZone}>
-        <Route path="nueva" element={<NewDeliveryWizard me={me} clients={clientList.clients} vehicles={vehicles} />} />
-        <Route element={<DriverLayout me={me} />}>
-          <Route index element={<DriverHomePage me={me} clientList={clientList} vehicles={vehicles} />} />
-          <Route path="entregas/:id" element={<DeliveryPage />} />
-        </Route>
-        <Route path="*" element={<Navigate to="/" replace />} />
-      </Routes>
-    </OutboxProvider>
-  );
-}
+/**
+ * The phone app of who works outside the office: the deliveries' screens for
+ * who delivers, the visits' for who visits, and both for who does both. What
+ * the user doesn't do is not even asked of the server, which would refuse it.
+ */
+function FieldApp({ me }: { me: Me }) {
+  // Only who works in the field gets here.
+  const work = fieldWork(me) ?? { deliver: false, visit: false };
+  const clientList = useClientList(work.deliver);
+  const vehicles = useVehicleList(work.deliver);
+  const visitClientList = useVisitClientList(work.visit);
 
-function SalesApp({ me }: { me: Me }) {
-  const clientList = useVisitClientList();
-  return (
-    <VisitsOutboxProvider me={me}>
-      <Routes key={me.company.timeZone}>
-        <Route path="visita/nueva" element={<CheckInWizard clients={clientList.clients} />} />
-        <Route path="visita" element={<VisitWizard me={me} />} />
-        <Route element={<SalesLayout me={me} />}>
-          <Route index element={<SalesHomePage me={me} clientList={clientList} />} />
-          <Route path="visitas/:id" element={<VisitPage home="/" />} />
-        </Route>
-        <Route path="*" element={<Navigate to="/" replace />} />
-      </Routes>
-    </VisitsOutboxProvider>
+  let app = (
+    <Routes key={me.company.timeZone}>
+      {work.deliver && (
+        <Route
+          path="nueva"
+          element={<NewDeliveryWizard me={me} clients={clientList.clients} vehicles={vehicles} />}
+        />
+      )}
+      {work.visit && (
+        <Route path="visita/nueva" element={<CheckInWizard clients={visitClientList.clients} />} />
+      )}
+      {work.visit && <Route path="visita" element={<VisitWizard me={me} />} />}
+      <Route element={<FieldLayout me={me} work={work} />}>
+        <Route
+          index
+          element={
+            <FieldHomePage
+              me={me}
+              work={work}
+              clientList={clientList}
+              vehicles={vehicles}
+              visitClientList={visitClientList}
+            />
+          }
+        />
+        {work.deliver && <Route path="entregas/:id" element={<DeliveryPage />} />}
+        {work.visit && <Route path="visitas/:id" element={<VisitPage home="/" />} />}
+      </Route>
+      <Route path="*" element={<Navigate to="/" replace />} />
+    </Routes>
   );
+  // Each keeps what its work saves on the phone, and uploads it.
+  if (work.visit) app = <VisitsOutboxProvider me={me}>{app}</VisitsOutboxProvider>;
+  if (work.deliver) app = <OutboxProvider me={me}>{app}</OutboxProvider>;
+  return app;
 }
