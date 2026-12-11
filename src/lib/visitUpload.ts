@@ -20,8 +20,8 @@ export type VisitUploader = {
  * then the report with its photos. Each thing that gets there is noted on the
  * phone at once, so an upload cut short goes on from where it was.
  */
-export async function uploadVisit(visit: LocalVisit, now: number, to: VisitUploader): Promise<void> {
-  const work = syncWork(visit, now);
+export async function uploadVisit(visit: LocalVisit, to: VisitUploader): Promise<void> {
+  const work = syncWork(visit);
   // What was sent, not what the visit is by the time the server answers:
   // a tap in between still has to go up.
   const sentFacts = factsKey(visit);

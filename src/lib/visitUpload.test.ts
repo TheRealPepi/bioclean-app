@@ -15,11 +15,9 @@ import type { StoredPhoto } from "./outbox";
 import { drainQueue, UploadNetworkError } from "./sync";
 import { uploadVisit, type VisitUploader } from "./visitUpload";
 
-const HERE = { lat: 20.5, lng: -86.95, accuracy: 12 };
 const ARRIVED = 1_800_000_000_000;
 const MIN = 60_000;
 const LEFT = ARRIVED + 25 * MIN;
-const LATER = LEFT + 10 * MIN;
 
 const photo = (text: string): StoredPhoto => ({
   bytes: new TextEncoder().encode(text).buffer as ArrayBuffer,
@@ -43,7 +41,7 @@ const REPORT: ReportDraft = {
 };
 
 const arrived = (id = "visit-1") =>
-  newLocalVisit("user1", ARRIVED, { clientName: "HOTEL NUEVO", type: "prospecto", location: HERE }, id);
+  newLocalVisit("user1", ARRIVED, { clientName: "HOTEL NUEVO", type: "prospecto", storefront: new Blob(["fachada"]) }, id);
 /** Left and reported, with the fachada and the card still to go up. */
 const finished = (id?: string) =>
   leave(
@@ -78,33 +76,33 @@ function phone(...visits: LocalVisit[]) {
 test("a finished visit goes up in order: the clock, the fachada, the card, then the report", async () => {
   const visit = finished();
   const { log, to, get } = phone(visit);
-  await uploadVisit(visit, LATER, to);
+  await uploadVisit(visit, to);
 
   expect(log).toEqual(["record left", "photo fachada", "photo tarjeta", "report id-fachada id-tarjeta"]);
   // The phone knows the server has all of it, and lets go of the photos.
   expect(get().sentFacts).toBe(factsKey(visit));
   expect(get().reportSent).toBe(true);
   expect(get().uploads).toBeUndefined();
-  expect(syncWork(get(), LATER)).toEqual({ facts: false, report: false, remove: true });
+  expect(syncWork(get())).toEqual({ facts: false, report: false, remove: true });
 });
 
 test("only what the server is missing is sent", async () => {
   // Just arrived: the clock, and no report yet.
   const visit = arrived();
   const first = phone(visit);
-  await uploadVisit(visit, ARRIVED, first.to);
+  await uploadVisit(visit, first.to);
   expect(first.log).toEqual(["record"]);
   expect(factsPending(first.get())).toBe(false);
 
   // Nothing new since: nothing is sent.
   const again = phone(first.get());
-  await uploadVisit(first.get(), ARRIVED + MIN, again.to);
+  await uploadVisit(first.get(), again.to);
   expect(again.log).toEqual([]);
 
   // A report without a card uploads one photo.
   const noCard = leave(saveReport(arrived(), REPORT, { storefront: { photo: STOREFRONT } }, LEFT), LEFT);
   const one = phone(noCard);
-  await uploadVisit(noCard, LATER, one.to);
+  await uploadVisit(noCard, one.to);
   expect(one.log).toEqual(["record left", "photo fachada", "report id-fachada"]);
 });
 
@@ -117,7 +115,7 @@ test("an upload cut short goes on from where it was", async () => {
     uploadPhoto: (p) =>
       p === CARD ? Promise.reject(new UploadNetworkError("offline")) : to.uploadPhoto(p),
   };
-  await expect(uploadVisit(visit, LATER, flaky)).rejects.toBeInstanceOf(UploadNetworkError);
+  await expect(uploadVisit(visit, flaky)).rejects.toBeInstanceOf(UploadNetworkError);
   expect(log).toEqual(["record left", "photo fachada"]);
   // What got there is noted: the clock and the first photo.
   expect(factsPending(get())).toBe(false);
@@ -127,7 +125,7 @@ test("an upload cut short goes on from where it was", async () => {
 
   // The next try sends neither of them again.
   log.length = 0;
-  await uploadVisit(get(), LATER + MIN, to);
+  await uploadVisit(get(), to);
   expect(log).toEqual(["photo tarjeta", "report id-fachada id-tarjeta"]);
   expect(get().reportSent).toBe(true);
 });
@@ -143,14 +141,14 @@ test("a tap while the upload is on its way still goes up afterwards", async () =
       await to.update(visit.id, (v) => leave(v, LEFT));
     },
   };
-  await uploadVisit(visit, ARRIVED, slow);
+  await uploadVisit(visit, slow);
 
   // The departure was kept, and the phone knows the server hasn't heard of it.
   expect(get().leftAt).toBe(LEFT);
   expect(get().sentFacts).toBe(factsKey(visit));
   expect(factsPending(get())).toBe(true);
 
-  await uploadVisit(get(), LEFT, to);
+  await uploadVisit(get(), to);
   expect(log).toEqual(["record", "record left"]);
   expect(factsPending(get())).toBe(false);
 });
@@ -159,7 +157,7 @@ test("a report the server rejects keeps its photos' ids and is not marked as sen
   const visit = finished();
   const { to, get } = phone(visit);
   const strict: VisitUploader = { ...to, report: () => Promise.reject(new Error("El monto no es válido.")) };
-  await expect(uploadVisit(visit, LATER, strict)).rejects.toThrow("El monto no es válido.");
+  await expect(uploadVisit(visit, strict)).rejects.toThrow("El monto no es válido.");
   expect(get().reportSent).toBeUndefined();
   expect(get().uploads?.storefront.photoId).toBe("id-fachada");
   // The clock did get there.
@@ -177,7 +175,7 @@ test("without signal the queue stops at that visit and marks nothing as failed",
   await drainQueue({
     list: async () => visits,
     canSync: () => true,
-    upload: (visit) => uploadVisit(visit, LATER, offline),
+    upload: (visit) => uploadVisit(visit, offline),
     remove: async () => {},
     markFailed: async (visit) => void failed.push(visit.id),
   });

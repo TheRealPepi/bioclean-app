@@ -18,7 +18,7 @@ import { locationObj, visitRejection, visitResult, visitType } from "./schema";
 
 // The salespeople's visits to clients and prospects (`requireVisits` says who
 // can do what with them). A visit has three moments, each its own on the
-// phone: arriving (they say who they're visiting and confirm where they are),
+// phone: arriving (they say who they're visiting and photograph the storefront),
 // leaving ("Terminar visita") and the report of how it went, filled in whenever suits.
 // The phone sends each as it happens, or later if it had no signal, so the
 // office sees who is where.

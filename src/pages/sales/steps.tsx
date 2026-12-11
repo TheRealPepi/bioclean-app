@@ -64,11 +64,40 @@ function Chips<T extends string>({
 
 // ---------------------------------------------------------------- Llegada
 
+/** The check-in, to look over before "Empezar visita" starts it. */
+export function ConfirmArrivalStep({
+  draft,
+  onEdit,
+}: {
+  draft: CheckInDraft;
+  onEdit: (key: CheckInStepKey) => void;
+}) {
+  return (
+    <div className={shared.stack}>
+      <div className={`card ${shared.review}`}>
+        <ReviewRow label="Cliente" onEdit={() => onEdit("client")}>
+          <strong>{draft.clientName}</strong>
+          {!draft.clientId && <span className={shared.newTag}>Nuevo</span>}
+          {draft.type && <span className={shared.muted}>{VISIT_TYPE_LABEL[draft.type]}</span>}
+        </ReviewRow>
+        <ReviewRow label="Foto" onEdit={() => onEdit("storefront")}>
+          <div className={shared.thumbs}>
+            <Thumb blob={draft.storefront} label="Fachada" />
+          </div>
+        </ReviewRow>
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- Salida
+
 /**
- * Where the phone says they are, as proof of the visit. Asked on reaching the
- * step, and again whenever they want a better one.
+ * Where the phone says they are once they tapped "Terminar visita", as proof
+ * of the visit. Asked on reaching the step, and again whenever they want a
+ * better one.
  */
-export function ArrivalLocationStep({
+export function LocationStep({
   value,
   onChange,
 }: {
@@ -116,39 +145,6 @@ export function ArrivalLocationStep({
         </button>
       )}
       {error && <p className="error-text">{error}</p>}
-    </div>
-  );
-}
-
-/** The check-in, to look over before "Empezar visita" starts it. */
-export function ConfirmArrivalStep({
-  draft,
-  onEdit,
-}: {
-  draft: CheckInDraft;
-  onEdit: (key: CheckInStepKey) => void;
-}) {
-  return (
-    <div className={shared.stack}>
-      <div className={`card ${shared.review}`}>
-        <ReviewRow label="Cliente" onEdit={() => onEdit("client")}>
-          <strong>{draft.clientName}</strong>
-          {!draft.clientId && <span className={shared.newTag}>Nuevo</span>}
-          {draft.type && <span className={shared.muted}>{VISIT_TYPE_LABEL[draft.type]}</span>}
-        </ReviewRow>
-        <ReviewRow label="Ubicación" onEdit={() => onEdit("location")}>
-          {draft.location ? (
-            <>
-              {draft.location.lat.toFixed(5)}, {draft.location.lng.toFixed(5)}
-              {draft.location.accuracy !== undefined && (
-                <span className={shared.muted}>±{Math.round(draft.location.accuracy)} m</span>
-              )}
-            </>
-          ) : (
-            "—"
-          )}
-        </ReviewRow>
-      </div>
     </div>
   );
 }
@@ -379,6 +375,8 @@ export function FinishStep({
   client,
   arrivedAt,
   leftAt,
+  leftLocation,
+  askStorefront,
   onEdit,
 }: {
   draft: ReportDraft;
@@ -388,6 +386,10 @@ export function FinishStep({
   arrivedAt: number;
   /** Missing when nobody recorded when they left. */
   leftAt: number | undefined;
+  /** Where they were after leaving; not asked for without `leftAt`. */
+  leftLocation: LatLng | undefined;
+  /** The storefront photo is this report's to take (see `visitSteps`), not the check-in's. */
+  askStorefront: boolean;
   onEdit: (key: VisitStepKey) => void;
 }) {
   const amount = parseAmount(draft.orderAmount);
@@ -409,6 +411,20 @@ export function FinishStep({
         {!client.clientId && <span className={shared.newTag}>Nuevo</span>}
         {client.type && <span className={shared.muted}>{VISIT_TYPE_LABEL[client.type]}</span>}
       </ReviewRow>
+      {leftAt !== undefined && (
+        <ReviewRow label="Ubicación" onEdit={() => onEdit("location")}>
+          {leftLocation ? (
+            <>
+              {leftLocation.lat.toFixed(5)}, {leftLocation.lng.toFixed(5)}
+              {leftLocation.accuracy !== undefined && (
+                <span className={shared.muted}>±{Math.round(leftLocation.accuracy)} m</span>
+              )}
+            </>
+          ) : (
+            "—"
+          )}
+        </ReviewRow>
+      )}
       <ReviewRow label="Con quién hablaste" onEdit={() => onEdit("contact")}>
         <div className={shared.reviewStacked}>
           <span>
@@ -434,7 +450,7 @@ export function FinishStep({
           </div>
         </ReviewRow>
       )}
-      <ReviewRow label="Fotos" onEdit={() => onEdit("storefront")}>
+      <ReviewRow label="Fotos" onEdit={askStorefront ? () => onEdit("storefront") : undefined}>
         <div className={shared.thumbs}>
           <Thumb blob={draft.photos.storefront} label="Fachada" />
           {draft.photos.card && <Thumb blob={draft.photos.card} label="Tarjeta" />}

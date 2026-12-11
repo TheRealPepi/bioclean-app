@@ -3,6 +3,7 @@ import { Navigate, useLocation, useNavigate } from "react-router-dom";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { normalizeKey } from "../../../convex/lib/text";
 import { ClientCombobox } from "../../components/ClientCombobox";
+import { PhotoCapture } from "../../components/PhotoCapture";
 import { FullScreenSpinner } from "../../components/Spinner";
 import { WizardFrame } from "../../components/WizardFrame";
 import type { DoneState } from "../../lib/fieldHome";
@@ -18,12 +19,12 @@ import {
   type CheckInDraft,
   type CheckInStepKey,
 } from "../../lib/visitSteps";
-import { ArrivalLocationStep, ConfirmArrivalStep } from "./steps";
+import { ConfirmArrivalStep } from "./steps";
 import styles from "./steps.module.css";
 
 /**
- * "Nueva visita": the check-in on arriving. Who they're visiting, where the
- * phone says they are, and "Empezar visita", which is when the visit starts.
+ * "Nueva visita": the check-in on arriving. Who they're visiting, the photo
+ * of the storefront, and "Empezar visita", which is when the visit starts.
  * Nothing is saved before that: closing it leaves no trace.
  */
 export function CheckInWizard({ clients }: { clients: VisitClientList | undefined }) {
@@ -39,7 +40,7 @@ export function CheckInWizard({ clients }: { clients: VisitClientList | undefine
   )?.client;
 
   const [draft, setDraft] = useState<CheckInDraft>(routeClient ?? { clientName: "" });
-  const [stepKey, setStepKey] = useState<CheckInStepKey>(routeClient ? "location" : "client");
+  const [stepKey, setStepKey] = useState<CheckInStepKey>(routeClient ? "storefront" : "client");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -95,23 +96,10 @@ export function CheckInWizard({ clients }: { clients: VisitClientList | undefine
 
   // Never silently disabled: a tap with something missing says what.
   function next() {
-    const now = Date.now();
-    if (!isLast) {
-      const problem = checkInStepProblem(step.key, draft, now);
-      if (problem) setError(problem);
-      else goTo(CHECK_IN_STEPS[stepIndex + 1].key);
-      return;
-    }
-    const clientProblem = checkInStepProblem("client", draft, now);
-    if (clientProblem) {
-      setError(clientProblem);
-    } else if (checkInStepProblem("location", draft, now)) {
-      // They took their time: where they were then isn't where they confirm from.
-      patch({ location: undefined, locatedAt: undefined });
-      goTo("location");
-    } else {
-      void confirm();
-    }
+    const problem = checkInStepProblem(step.key, draft);
+    if (problem) setError(problem);
+    else if (isLast) void confirm();
+    else goTo(CHECK_IN_STEPS[stepIndex + 1].key);
   }
 
   return (
@@ -151,16 +139,16 @@ export function CheckInWizard({ clients }: { clients: VisitClientList | undefine
         </div>
       )}
 
-      {step.key === "location" && (
-        <ArrivalLocationStep
-          value={draft.location}
-          onChange={(location) => patch({ location, locatedAt: Date.now() })}
+      {step.key === "storefront" && (
+        <PhotoCapture
+          alt="Fachada del negocio"
+          label="Tomar foto de la fachada"
+          value={draft.storefront}
+          onChange={(storefront) => patch({ storefront })}
         />
       )}
 
-      {step.key === "confirm" && (
-        <ConfirmArrivalStep draft={draft} onEdit={goTo} />
-      )}
+      {step.key === "confirm" && <ConfirmArrivalStep draft={draft} onEdit={goTo} />}
     </WizardFrame>
   );
 }

@@ -12,7 +12,6 @@ import {
   isActive,
   isWaiting,
   leave,
-  LEFT_LOCATION_WAIT_MS,
   markMissed,
   needsSync,
   newLocalVisit,
@@ -39,8 +38,9 @@ const LEFT = ARRIVED + 25 * MIN;
 const storageId = (id: string) => id as Id<"_storage">;
 const bytes = (text: string) => ({ bytes: new TextEncoder().encode(text).buffer as ArrayBuffer, type: "image/jpeg" });
 
-/** What the check-in settled: a prospect typed on the phone, and where they are. */
-const CHECK_IN: CheckIn = { clientName: "HOTEL NUEVO", type: "prospecto", location: HERE };
+const FACHADA = new Blob(["fachada"]);
+/** What the check-in settled: a prospect typed on the phone, and the photo of its storefront. */
+const CHECK_IN: CheckIn = { clientName: "HOTEL NUEVO", type: "prospecto", storefront: FACHADA };
 /** They confirmed the arrival. */
 const arrived = (checkIn: Partial<CheckIn> = {}): LocalVisit =>
   newLocalVisit("user1", ARRIVED, { ...CHECK_IN, ...checkIn }, "visit-1");
@@ -48,7 +48,6 @@ const arrived = (checkIn: Partial<CheckIn> = {}): LocalVisit =>
 const ARRIVAL = {
   clientRequestId: "visit-1",
   arrivedAt: ARRIVED,
-  location: HERE,
   clientName: "HOTEL NUEVO",
   type: "prospecto",
 };
@@ -72,19 +71,20 @@ const sent = (v: LocalVisit): LocalVisit => ({
   ...(reportPending(v) ? { reportSent: true as const, uploads: undefined } : {}),
 });
 
-test("confirming the arrival starts a visit with its own id, its client and where they are", () => {
+test("confirming the arrival starts a visit with its own id, its client and the storefront photo", () => {
   const visit = newLocalVisit("user1", ARRIVED, CHECK_IN);
   expect(visit).toMatchObject({
     userId: "user1",
     arrivedAt: ARRIVED,
-    location: HERE,
     clientName: "HOTEL NUEVO",
     type: "prospecto",
-    // The report starts empty.
-    step: "storefront",
-    photos: {},
+    // The report starts empty, but for the photo the check-in took.
+    step: "location",
+    photos: { storefront: FACHADA },
   });
   expect(visit).not.toHaveProperty("clientId");
+  // Where they are is asked on leaving, not on arriving.
+  expect(visit).not.toHaveProperty("location");
   expect(visit.id).toMatch(/^[0-9a-f-]{36}$/);
   expect(newLocalVisit("user1", ARRIVED, CHECK_IN).id).not.toBe(visit.id);
   expect(isActive(visit)).toBe(true);
@@ -92,6 +92,8 @@ test("confirming the arrival starts a visit with its own id, its client and wher
   // The server is told all of it at once: who they're with from the first moment.
   expect(visitFacts(arrived())).toEqual(ARRIVAL);
   expect(factsPending(visit)).toBe(true);
+  // A visit from before the check-in took the photo confirmed where it was instead.
+  expect(visitFacts({ ...arrived(), location: HERE })).toEqual({ ...ARRIVAL, location: HERE });
   // A client chosen from the list goes with its id.
   const client = "client1" as Id<"clients">;
   const chosen = arrived({ clientId: client, clientName: "RESTAURANTE", type: "cliente_actual" });
@@ -103,8 +105,9 @@ test("confirming the arrival starts a visit with its own id, its client and wher
   });
 });
 
-test("«Terminar visita» keeps the time once, and where from if the phone finds out", () => {
+test("«Terminar visita» keeps the time once; where they are then goes up with the report", () => {
   const visit = arrived();
+  // Where they left from only means something with when.
   expect(withLeftLocation(visit, THERE)).toBe(visit);
 
   const left = leave(visit, LEFT);
@@ -116,8 +119,15 @@ test("«Terminar visita» keeps the time once, and where from if the phone finds
 
   const located = withLeftLocation(left, THERE);
   expect(located.leftLocation).toEqual(THERE);
-  expect(withLeftLocation(located, HERE)).toBe(located);
-  expect(visitFacts(located)).toEqual({ ...ARRIVAL, leftAt: LEFT, leftLocation: THERE });
+  // Theirs to take again until the report is saved, so the server isn't told
+  // before that: it keeps the first one it hears.
+  expect(withLeftLocation(located, HERE).leftLocation).toEqual(HERE);
+  expect(visitFacts(located)).toEqual({ ...ARRIVAL, leftAt: LEFT });
+  const saved = reported(located, LEFT + MIN);
+  expect(visitFacts(saved)).toEqual({ ...ARRIVAL, leftAt: LEFT, leftLocation: THERE });
+  expect(withLeftLocation(saved, HERE)).toBe(saved);
+  const discarded = discard(left, LEFT + MIN);
+  expect(withLeftLocation(discarded, THERE)).toBe(discarded);
   // The phone's clock went back during the visit: it still didn't end before it started.
   expect(leave(visit, ARRIVED - MIN).leftAt).toBe(ARRIVED);
 });
@@ -162,7 +172,8 @@ test("the report is saved once, with its photos as bytes, and moves no time", ()
 });
 
 test("discarding keeps the visit to tell the server, without its photos", () => {
-  const visit = patchReport(arrived(), { photos: { storefront: new Blob(["f"]) } }, ARRIVED);
+  const visit = arrived();
+  expect(visit.photos.storefront).toBe(FACHADA);
   const discarded = discard(visit, ARRIVED + MIN);
   expect(discarded.discardedAt).toBe(ARRIVED + MIN);
   expect(discarded.photos).toEqual({});
@@ -206,9 +217,9 @@ test("a visit open for too long can no longer say when they left", () => {
 
 test("the server is told the clock whenever it moved since it last heard", () => {
   const visit = arrived();
-  expect(syncWork(visit, ARRIVED)).toEqual({ facts: true, report: false, remove: false });
+  expect(syncWork(visit)).toEqual({ facts: true, report: false, remove: false });
   const told = sent(visit);
-  expect(syncWork(told, ARRIVED)).toEqual({ facts: false, report: false, remove: false });
+  expect(syncWork(told)).toEqual({ facts: false, report: false, remove: false });
   expect(needsSync(told)).toBe(false);
 
   // "Terminar visita" while the arrival was still going up: what was sent is the visit
@@ -216,35 +227,34 @@ test("the server is told the clock whenever it moved since it last heard", () =>
   const left = leave({ ...visit, sentFacts: factsKey(visit) }, LEFT);
   expect(factsPending(left)).toBe(true);
   expect(isWaiting(left)).toBe(true);
-  // And again when the phone finds where they left from.
+  // Where they are then is the report's to tell.
   const located = withLeftLocation(sent(left), THERE);
-  expect(factsPending(located)).toBe(true);
-  expect(factsPending(sent(located))).toBe(false);
+  expect(factsPending(located)).toBe(false);
+  const saved = reported(located, LEFT + MIN);
+  expect(factsPending(saved)).toBe(true);
+  expect(factsPending(sent(saved))).toBe(false);
 });
 
 test("the phone lets go of a visit only once the server has all of it", () => {
-  const done = withLeftLocation(leave(reported(arrived()), LEFT), THERE);
-  expect(syncWork(done, LEFT)).toEqual({ facts: true, report: true, remove: false });
+  const done = reported(withLeftLocation(leave(arrived(), LEFT), THERE), LEFT + MIN);
+  expect(syncWork(done)).toEqual({ facts: true, report: true, remove: false });
   expect(needsSync(done)).toBe(true);
-  expect(syncWork(sent(done), LEFT)).toEqual({ facts: false, report: false, remove: true });
+  expect(syncWork(sent(done))).toEqual({ facts: false, report: false, remove: true });
 
   // Still there with the report saved: it is up, but "Terminar visita" is yet to come.
   const inVisit = sent(reported(arrived()));
-  expect(syncWork(inVisit, LEFT)).toEqual({ facts: false, report: false, remove: false });
+  expect(syncWork(inVisit)).toEqual({ facts: false, report: false, remove: false });
   expect(needsSync(inVisit)).toBe(false);
 
-  // Just left: the position may still arrive, so the visit waits a moment for it.
-  const justLeft = sent(leave(reported(arrived()), LEFT));
-  expect(syncWork(justLeft, LEFT + 1000).remove).toBe(false);
-  expect(needsSync(justLeft)).toBe(true);
-  expect(syncWork(justLeft, LEFT + LEFT_LOCATION_WAIT_MS + 1).remove).toBe(true);
-  expect(syncWork(sent(markMissed(reported(arrived()), LEFT)), LEFT).remove).toBe(true);
-  expect(syncWork(sent(discard(arrived(), LEFT)), LEFT).remove).toBe(true);
+  // Reported while there and left afterwards: there is nothing more to wait for.
+  expect(syncWork(sent(leave(reported(arrived()), LEFT))).remove).toBe(true);
+  expect(syncWork(sent(markMissed(reported(arrived()), LEFT))).remove).toBe(true);
+  expect(syncWork(sent(discard(arrived(), LEFT))).remove).toBe(true);
 });
 
 test("a report the server rejected waits for a retry without holding back the clock", () => {
   const rejected: LocalVisit = { ...sent(arrived()), ...reported(arrived()), error: "El monto no es válido." };
-  expect(syncWork({ ...rejected, sentFacts: factsKey(rejected) }, LEFT)).toEqual({
+  expect(syncWork({ ...rejected, sentFacts: factsKey(rejected) })).toEqual({
     facts: false,
     report: false,
     remove: false,
@@ -252,14 +262,14 @@ test("a report the server rejected waits for a retry without holding back the cl
   expect(needsSync({ ...rejected, sentFacts: factsKey(rejected) })).toBe(false);
 
   const left = leave({ ...rejected, sentFacts: factsKey(rejected) }, LEFT);
-  expect(syncWork(left, LEFT + LEFT_LOCATION_WAIT_MS + 1)).toEqual({ facts: true, report: false, remove: false });
+  expect(syncWork(left)).toEqual({ facts: true, report: false, remove: false });
   expect(needsSync(left)).toBe(true);
   // Told the departure, it is kept until the report goes up too.
   const told = { ...left, sentFacts: factsKey(left) };
-  expect(syncWork(told, LEFT + LEFT_LOCATION_WAIT_MS + 1).remove).toBe(false);
+  expect(syncWork(told).remove).toBe(false);
   expect(isWaiting(told)).toBe(true);
   // "Reintentar" clears the error.
-  expect(syncWork({ ...told, error: undefined }, LEFT).report).toBe(true);
+  expect(syncWork({ ...told, error: undefined }).report).toBe(true);
 });
 
 test("the report goes up with the clock, the photos' ids and only its result's answers", () => {
@@ -280,7 +290,6 @@ test("the report goes up with the clock, the photos' ids and only its result's a
   expect(visitReportArgs(uploaded)).toEqual({
     clientRequestId: "visit-1",
     arrivedAt: ARRIVED,
-    location: HERE,
     leftAt: LEFT,
     reportedAt: ARRIVED + 10 * MIN,
     clientId: "client1",
@@ -347,7 +356,8 @@ test("the report of a visit is all of it that isn't the visit's own", () => {
   // Nothing of the clock, the client or the upload gets into it.
   const client = "client1" as Id<"clients">;
   const everything: LocalVisit = {
-    ...withLeftLocation(leave(reported(arrived({ clientId: client })), LEFT), THERE),
+    ...reported(withLeftLocation(leave(arrived({ clientId: client }), LEFT), THERE), LEFT + MIN),
+    location: HERE,
     sentFacts: "x",
     reportSent: true,
     error: "x",

@@ -92,8 +92,8 @@ export function ActiveVisitCard() {
   const departed = hasDeparted(visit);
   const reported = visit.reportSavedAt !== undefined;
   const stale = visitIsStale(visit, now);
-  // Something of the report is already there.
-  const started = Boolean(visit.photos.storefront || visit.contact.name || visit.result);
+  // Something of the report is already there (the storefront photo is the check-in's).
+  const started = Boolean(visit.leftLocation || visit.contact.name || visit.result);
   // Only missing in a visit from before the check-in asked who it was with.
   const client = visit.clientName || "Visita";
 

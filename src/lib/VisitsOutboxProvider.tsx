@@ -2,7 +2,7 @@ import { useMutation } from "convex/react";
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
 import { api } from "../../convex/_generated/api";
 import { errorMessage } from "./errors";
-import { getPosition } from "./geolocation";
+import type { LatLng } from "./draft";
 import {
   arrival,
   discard,
@@ -30,11 +30,6 @@ import { drainQueue, STORAGE_ERROR, uploadStoredPhoto } from "./sync";
 import { useUploadQueue } from "./useUploadQueue";
 import { uploadVisit } from "./visitUpload";
 
-// "Terminar visita" must never wait for the GPS: it gets a short while to answer, and a
-// position from a moment ago is as good.
-const LEFT_LOCATION_TIMEOUT_MS = 15_000;
-const LEFT_LOCATION_MAX_AGE_MS = 30_000;
-
 type VisitsOutbox = {
   /** False until the phone's visits were read: before that nobody knows if there's one going on. */
   loaded: boolean;
@@ -48,19 +43,21 @@ type VisitsOutbox = {
   refresh: () => Promise<void>;
   /**
    * "Empezar visita", at the end of the check-in: the visit starts now, with
-   * that client and at that position. Rejects with a message to show; false if
+   * that client and that photo of the storefront. Rejects with a message to show; false if
    * there turned out to be a visit to finish first, and nothing was done.
    */
   arrive: (checkIn: CheckIn) => Promise<boolean>;
-  /** "Terminar visita": saves the time; where from is added if the phone finds out soon. */
+  /** "Terminar visita": saves the time. Where they are is the first thing its report asks. */
   leave: (id: string) => Promise<void>;
+  /** Keeps where they are after leaving. Never fails: `saveReport` saves it again. */
+  locateDeparture: (id: string, location: LatLng) => void;
   /** They left without tapping "Terminar visita". */
   markMissed: (id: string) => Promise<void>;
   discard: (id: string) => Promise<void>;
   /** Keeps what was typed in the report. Never fails: what matters is `saveReport`. */
   patchReport: (id: string, changes: Partial<ReportDraft>) => void;
-  /** "Guardar reporte", for a report the wizard already checked. */
-  saveReport: (id: string, report: ReportDraft) => Promise<void>;
+  /** "Guardar reporte", for a report the wizard already checked, with where they were on leaving. */
+  saveReport: (id: string, report: ReportDraft, leftLocation: LatLng | undefined) => Promise<void>;
   /** Uploads now, including reports that failed before. */
   syncNow: () => void;
 };
@@ -102,11 +99,11 @@ export function VisitsOutboxProvider({ me, children }: { me: Me; children: React
         list: () => listLocalVisits(me._id),
         canSync,
         skip: (visit) => {
-          const work = syncWork(visit, Date.now());
+          const work = syncWork(visit);
           return !work.facts && !work.report && !work.remove;
         },
         upload: (visit) =>
-          uploadVisit(visit, Date.now(), {
+          uploadVisit(visit, {
             record: recordVisit,
             report: reportVisit,
             uploadPhoto: (photo) => uploadStoredPhoto(photo, generateUploadUrl),
@@ -114,7 +111,7 @@ export function VisitsOutboxProvider({ me, children }: { me: Me; children: React
           }),
         // Only once the server has all of it and nothing more can happen to
         // it; and not if they tapped something while it was going up.
-        remove: (id) => removeLocalVisitIf(id, (v) => syncWork(v, Date.now()).remove),
+        remove: (id) => removeLocalVisitIf(id, (v) => syncWork(v).remove),
         // Rejected by the server: kept on the phone for the salesperson to
         // retry, uploading the photos again in case they were the problem.
         markFailed: async (visit, e) => {
@@ -170,17 +167,11 @@ export function VisitsOutboxProvider({ me, children }: { me: Me; children: React
     [me._id, refresh, saved],
   );
 
-  const leaveVisit = useCallback(
-    async (id: string) => {
-      await write(id, (v) => leave(v, Date.now()));
-      void getPosition(LEFT_LOCATION_MAX_AGE_MS, LEFT_LOCATION_TIMEOUT_MS)
-        .then((location) => write(id, (v) => withLeftLocation(v, location)))
-        .catch(() => {
-          // Saved without it: when they left is what matters.
-        });
-    },
-    [write],
-  );
+  const leaveVisit = useCallback((id: string) => write(id, (v) => leave(v, Date.now())), [write]);
+
+  const locateDeparture = useCallback((id: string, location: LatLng) => {
+    void updateLocalVisit(id, (v) => withLeftLocation(v, location)).catch(() => {});
+  }, []);
 
   const markVisitMissed = useCallback(
     (id: string) => write(id, (v) => markMissed(v, Date.now())),
@@ -197,13 +188,15 @@ export function VisitsOutboxProvider({ me, children }: { me: Me; children: React
   }, []);
 
   const saveVisitReport = useCallback(
-    async (id: string, report: ReportDraft) => {
+    async (id: string, report: ReportDraft, leftLocation: LatLng | undefined) => {
       // Read now, while the photos are fresh: `PhotoReadError` if one can't be.
       const uploads = {
         storefront: { photo: await photoBytes(report.photos.storefront!) },
         ...(report.photos.card ? { card: { photo: await photoBytes(report.photos.card) } } : {}),
       };
-      await write(id, (v) => saveReport(v, report, uploads, Date.now()));
+      await write(id, (v) =>
+        saveReport(leftLocation ? withLeftLocation(v, leftLocation) : v, report, uploads, Date.now()),
+      );
     },
     [write],
   );
@@ -230,6 +223,7 @@ export function VisitsOutboxProvider({ me, children }: { me: Me; children: React
       refresh,
       arrive,
       leave: leaveVisit,
+      locateDeparture,
       markMissed: markVisitMissed,
       discard: discardVisit,
       patchReport: patchVisitReport,
@@ -242,6 +236,7 @@ export function VisitsOutboxProvider({ me, children }: { me: Me; children: React
       refresh,
       arrive,
       leaveVisit,
+      locateDeparture,
       markVisitMissed,
       discardVisit,
       patchVisitReport,

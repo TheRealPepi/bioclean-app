@@ -144,31 +144,38 @@ export function VisitPage({ home }: { home: string }) {
           )}
         </section>
 
+        {/*
+          Where the phone was after "Terminar visita", which the report starts
+          with and brings. A visit from before the check-in took the storefront
+          photo has where it arrived instead, and the other one next to it: far
+          from the arrival, they tapped "Terminar visita" late.
+        */}
         <section className={`card ${base.section}`}>
-          <h2 className={base.sectionTitle}>Ubicación al llegar</h2>
+          <h2 className={base.sectionTitle}>{arrival ? "Ubicación al llegar" : "Ubicación al salir"}</h2>
           {arrival ? (
             <LocationMap point={arrival} title="Mapa de la ubicación de la visita" />
+          ) : leftLocation ? (
+            <LocationMap point={leftLocation} title="Mapa de la ubicación al salir de la visita" />
           ) : (
-            <p className={base.empty}>El teléfono no obtuvo la ubicación al llegar.</p>
+            <p className={base.empty}>
+              {reported || discarded
+                ? "Sin ubicación registrada."
+                : "Llega con el reporte, al terminar la visita."}
+            </p>
           )}
-          {/* Where the phone was at "Terminar visita": far from the arrival, they tapped it late. */}
-          {leftLocation && (
+          {arrival && leftLocation && (
             <p className={base.driverPosition}>
               Ubicación al salir:{" "}
-              {arrival ? (
-                <span className={isFarApart(arrival, leftLocation) ? styles.far : undefined}>
-                  a {Math.round(distanceMeters(arrival, leftLocation))} m de la llegada
-                </span>
-              ) : (
-                "registrada"
-              )}
+              <span className={isFarApart(arrival, leftLocation) ? styles.far : undefined}>
+                a {Math.round(distanceMeters(arrival, leftLocation))} m de la llegada
+              </span>
               {leftLocation.accuracy !== undefined && ` (±${Math.round(leftLocation.accuracy)} m)`} ·{" "}
               <a href={googleMapsUrl(leftLocation)} target="_blank" rel="noreferrer">
                 Ver <ExternalIcon size={12} />
               </a>
             </p>
           )}
-          {visit.leftAt !== null && !leftLocation && (
+          {arrival && visit.leftAt !== null && !leftLocation && (
             <p className={base.driverPosition}>Ubicación al salir: el teléfono no la obtuvo.</p>
           )}
         </section>

@@ -11,9 +11,10 @@ import type { VisitStepKey } from "./visitSteps";
 /**
  * A visit as the phone holds it, from the arrival until the server has all of
  * it. Its three moments are independent: arriving (who they're visiting and
- * where they are, confirmed in the check-in), leaving ("Terminar visita") and
- * the report of how it went, which that tap opens and which never moves the
- * times. (The record itself would take the report before the departure too.)
+ * the photo of the storefront, confirmed in the check-in), leaving ("Terminar
+ * visita") and the report of how it went, which that tap opens, which starts
+ * with where they are and which never moves the times. (The record itself
+ * would take the report before the departure too.)
  *
  * It is the only place the phone keeps a visit: every tap is one write to this
  * record, and what still has to go to the server is worked out from it
@@ -28,15 +29,19 @@ export type LocalVisit = ReportDraft & {
 
   /** When they confirmed the arrival. Never changes, like the rest of the check-in. */
   arrivedAt: number;
-  /** Where the phone was then: there is no arriving without it. */
-  location: LatLng;
+  /** Where the phone was then. Only in a visit from before the check-in took the storefront photo instead. */
+  location?: LatLng;
   /** Who they're visiting. A name without `clientId` is a new prospect, or one still to upload. */
   clientId?: Id<"clients">;
   clientName: string;
   /** Missing when the phone didn't know the client on arriving: the server sets it then. */
   type?: VisitType;
-  /** When they tapped "Terminar visita", and where the phone was, if it could tell in time. */
+  /** When they tapped "Terminar visita". */
   leftAt?: number;
+  /**
+   * Where the phone was after that tap: the first thing its report asks for,
+   * and theirs to take again until the report is saved.
+   */
   leftLocation?: LatLng;
   /** They left without tapping "Terminar visita": nobody knows when. Never with `leftAt`. */
   departureMissed?: true;
@@ -58,7 +63,10 @@ export type LocalVisit = ReportDraft & {
 /** The report while it is being filled in: what the wizard edits. */
 export type ReportDraft = {
   step: VisitStepKey;
-  /** Kept only until the report is saved (see `uploads`). */
+  /**
+   * Kept only until the report is saved (see `uploads`). The storefront is the
+   * check-in's: the visit starts with it.
+   */
   photos: { storefront?: Blob; card?: Blob };
   contact: { name: string; role: string; whatsapp: string };
   result?: VisitResult;
@@ -71,7 +79,7 @@ export type ReportDraft = {
 };
 
 export const emptyReport = (): ReportDraft => ({
-  step: "storefront",
+  step: "location",
   photos: {},
   contact: { name: "", role: "", whatsapp: "" },
   orderAmount: "",
@@ -84,8 +92,11 @@ export const emptyReport = (): ReportDraft => ({
 // Each returns the visit as it should be saved, or the same one when the tap
 // no longer applies (a second "Terminar visita", a discard after the report…).
 
-/** What the check-in settles before the visit exists: who they're visiting and where they are. */
-export type CheckIn = Pick<LocalVisit, "clientId" | "clientName" | "type" | "location">;
+/**
+ * What the check-in settles before the visit exists: who they're visiting and
+ * the photo of the storefront, as proof they're there.
+ */
+export type CheckIn = Pick<LocalVisit, "clientId" | "clientName" | "type"> & { storefront: Blob };
 
 /** "Empezar visita": the visit starts, with its own id. */
 export const newLocalVisit = (
@@ -98,11 +109,11 @@ export const newLocalVisit = (
   id,
   userId,
   arrivedAt: now,
-  location: checkIn.location,
   ...(checkIn.clientId ? { clientId: checkIn.clientId } : {}),
   clientName: checkIn.clientName,
   ...(checkIn.type ? { type: checkIn.type } : {}),
   ...emptyReport(),
+  photos: { storefront: checkIn.storefront },
   updatedAt: now,
 });
 
@@ -114,8 +125,13 @@ export function leave(v: LocalVisit, now: number): LocalVisit {
   return { ...v, leftAt: Math.max(now, v.arrivedAt), updatedAt: now };
 }
 
+/**
+ * Where they are after "Terminar visita", as the report's first step takes it.
+ * Only means something with when they left, and only until the report is saved.
+ */
 export function withLeftLocation(v: LocalVisit, location: LatLng): LocalVisit {
-  return v.leftAt === undefined || v.leftLocation ? v : { ...v, leftLocation: location };
+  if (v.leftAt === undefined || v.reportSavedAt !== undefined || v.discardedAt !== undefined) return v;
+  return { ...v, leftLocation: location };
 }
 
 /** They left without tapping "Terminar visita". */
@@ -233,13 +249,15 @@ export function visitFacts(v: LocalVisit): RecordArgs {
   return {
     clientRequestId: v.id,
     arrivedAt: v.arrivedAt,
-    // The two below are only missing in a visit from before the check-in asked for them.
+    // Only in a visit from before the check-in took the storefront photo instead.
     ...(v.location ? { location: v.location } : {}),
+    // Only missing in a visit from before the check-in asked who it was with.
     ...(v.clientName ? { clientName: v.clientName } : {}),
     ...(v.clientName && v.type ? { type: v.type } : {}),
     ...(v.clientId ? { clientId: v.clientId } : {}),
     ...(v.leftAt !== undefined ? { leftAt: v.leftAt } : {}),
-    ...(v.leftLocation ? { leftLocation: v.leftLocation } : {}),
+    // With the report: until then they can take it again, and the server keeps the first one it is told.
+    ...(v.leftLocation && v.reportSavedAt !== undefined ? { leftLocation: v.leftLocation } : {}),
     ...(v.departureMissed ? { departureMissed: true } : {}),
     ...(v.discardedAt !== undefined ? { discardedAt: v.discardedAt } : {}),
   };
@@ -278,9 +296,6 @@ export function withoutUploads(uploads: LocalVisit["uploads"]): LocalVisit["uplo
   );
 }
 
-/** How long after "Terminar visita" the phone may still be finding out where it is. */
-export const LEFT_LOCATION_WAIT_MS = 60_000;
-
 /**
  * What the upload has to do with a visit right now:
  * - facts: tell the server the clock, which changed since it last heard.
@@ -289,15 +304,13 @@ export const LEFT_LOCATION_WAIT_MS = 60_000;
  * - remove: the server has everything and nothing more can happen to the
  *   visit, so the phone lets go of it.
  */
-export function syncWork(v: LocalVisit, now: number) {
+export function syncWork(v: LocalVisit) {
   const facts = factsPending(v);
   const report = reportPending(v);
-  const locating =
-    v.leftAt !== undefined && !v.leftLocation && now - v.leftAt <= LEFT_LOCATION_WAIT_MS;
   return {
     facts,
     report: report && !v.error,
-    remove: !isActive(v) && !facts && !report && !locating,
+    remove: !isActive(v) && !facts && !report,
   };
 }
 

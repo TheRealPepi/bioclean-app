@@ -4,7 +4,6 @@ import {
   CHECK_IN_STEPS,
   checkInStepProblem,
   confirmedCheckIn,
-  LOCATION_FRESH_MS,
   visitStepProblem,
   visitSteps,
   type CheckInDraft,
@@ -26,51 +25,49 @@ const complete = (changes: Partial<ReportDraft> = {}): ReportDraft => ({
 });
 
 const HERE = { lat: 20.5, lng: -86.95, accuracy: 12 };
-/** A check-in ready to confirm: the phone just said where it is. */
+const FACHADA = new Blob(["fachada"]);
+/** A check-in ready to confirm. */
 const checkIn = (changes: Partial<CheckInDraft> = {}): CheckInDraft => ({
   clientName: "HOTEL NUEVO",
   type: "prospecto",
-  location: HERE,
-  locatedAt: NOW - 20_000,
+  storefront: FACHADA,
   ...changes,
 });
 
-const keys = (draft: Pick<ReportDraft, "result">) => visitSteps(draft).map((s) => s.key);
-const valid = (key: VisitStepKey, draft: ReportDraft) => visitStepProblem(key, draft, CONTEXT) === null;
+const keys = (visit: Parameters<typeof visitSteps>[0]) => visitSteps(visit).map((s) => s.key);
+const valid = (key: VisitStepKey, draft: Parameters<typeof visitStepProblem>[1]) =>
+  visitStepProblem(key, draft, CONTEXT) === null;
 
-test("checking in asks who they're visiting, then where they are, then to confirm", () => {
-  expect(CHECK_IN_STEPS.map((s) => s.key)).toEqual(["client", "location", "confirm"]);
+test("checking in asks who they're visiting, then for the storefront photo, then to confirm", () => {
+  expect(CHECK_IN_STEPS.map((s) => s.key)).toEqual(["client", "storefront", "confirm"]);
 
-  expect(checkInStepProblem("client", checkIn({ clientName: " " }), NOW)).toContain("cliente");
+  expect(checkInStepProblem("client", checkIn({ clientName: " " }))).toContain("cliente");
   // The type of visit isn't asked for: it comes with the client.
-  expect(checkInStepProblem("client", checkIn({ type: undefined }), NOW)).toBeNull();
-  // The position isn't the client step's business.
-  expect(checkInStepProblem("client", { clientName: "HOTEL", type: "prospecto" }, NOW)).toBeNull();
+  expect(checkInStepProblem("client", checkIn({ type: undefined }))).toBeNull();
+  // The photo isn't the client step's business.
+  expect(checkInStepProblem("client", { clientName: "HOTEL", type: "prospecto" })).toBeNull();
 
-  expect(checkInStepProblem("location", checkIn({ location: undefined }), NOW)).toContain("ubicación");
-  expect(checkInStepProblem("location", checkIn(), NOW)).toBeNull();
-  // Where they were a while ago isn't where they confirm from.
-  expect(checkInStepProblem("location", checkIn({ locatedAt: NOW - LOCATION_FRESH_MS }), NOW)).toBeNull();
-  expect(
-    checkInStepProblem("location", checkIn({ locatedAt: NOW - LOCATION_FRESH_MS - 1 }), NOW),
-  ).toContain("Actualízala");
+  expect(checkInStepProblem("storefront", checkIn({ storefront: undefined }))).toContain("fachada");
+  expect(checkInStepProblem("storefront", checkIn())).toBeNull();
 
   // Confirming needs all of it, said in the order of the steps.
-  expect(checkInStepProblem("confirm", checkIn(), NOW)).toBeNull();
-  expect(checkInStepProblem("confirm", checkIn({ clientName: "", location: undefined }), NOW)).toContain(
-    "cliente",
-  );
-  expect(checkInStepProblem("confirm", checkIn({ location: undefined }), NOW)).toContain("ubicación");
+  expect(checkInStepProblem("confirm", checkIn())).toBeNull();
+  expect(checkInStepProblem("confirm", checkIn({ clientName: "", storefront: undefined }))).toContain("cliente");
+  expect(checkInStepProblem("confirm", checkIn({ storefront: undefined }))).toContain("fachada");
 });
 
-test("a confirmed check-in is what the visit keeps: the client, its type and the position", () => {
-  expect(confirmedCheckIn(checkIn())).toEqual({ clientName: "HOTEL NUEVO", type: "prospecto", location: HERE });
+test("a confirmed check-in is what the visit keeps: the client, its type and the photo", () => {
+  expect(confirmedCheckIn(checkIn())).toEqual({
+    clientName: "HOTEL NUEVO",
+    type: "prospecto",
+    storefront: FACHADA,
+  });
   const chosen = checkIn({ clientId: "client1" as CheckInDraft["clientId"], type: "cliente_actual" });
   expect(confirmedCheckIn(chosen)).toEqual({
     clientId: "client1",
     clientName: "HOTEL NUEVO",
     type: "cliente_actual",
-    location: HERE,
+    storefront: FACHADA,
   });
   // A new name is a prospect, whatever came with it.
   expect(confirmedCheckIn(checkIn({ type: undefined })).type).toBe("prospecto");
@@ -80,22 +77,31 @@ test("a confirmed check-in is what the visit keeps: the client, its type and the
   expect(confirmedCheckIn(fromStop)).toEqual({
     clientId: "client1",
     clientName: "HOTEL NUEVO",
-    location: HERE,
+    storefront: FACHADA,
   });
 });
 
-test("a visit that ended without interest has no next step to fill", () => {
-  // The client is the check-in's: the report starts at the first thing left to fill in.
-  const all = ["storefront", "contact", "result", "next", "finish"];
-  expect(keys({})).toEqual(all);
+test("the report asks where they are first, and only for what this visit owes", () => {
+  // They tapped "Terminar visita": the client and the photo are the check-in's.
+  const left = { leftAt: NOW };
+  const all = ["location", "contact", "result", "next", "finish"];
+  expect(keys(left)).toEqual(all);
   expect(emptyReport().step).toBe(all[0]);
   for (const result of ["pedido", "cotizacion", "muestra", "volver"] as const) {
-    expect(keys({ result })).toEqual(all);
+    expect(keys({ ...left, result })).toEqual(all);
   }
-  expect(keys({ result: "no_interesado" })).toEqual(all.filter((k) => k !== "next"));
+  // A visit that ended without interest has no next step to fill.
+  expect(keys({ ...left, result: "no_interesado" })).toEqual(all.filter((k) => k !== "next"));
+  // Nobody recorded the departure: where they are by now says nothing of it.
+  expect(keys({})).toEqual(all.filter((k) => k !== "location"));
+  // A visit without the check-in's photo (from before it took one) owes it here.
+  expect(visitSteps(left, true).map((s) => s.key)).toEqual(["location", "storefront", ...all.slice(1)]);
 });
 
 test("each step asks for its own data", () => {
+  expect(valid("location", complete())).toBe(false);
+  expect(valid("location", { ...complete(), leftLocation: HERE })).toBe(true);
+
   expect(valid("storefront", complete({ photos: {} }))).toBe(false);
   // The business card is optional.
   expect(valid("storefront", complete())).toBe(true);
@@ -120,7 +126,14 @@ test("each step asks for its own data", () => {
 
 test("the report can only be saved with every step done", () => {
   expect(visitStepProblem("finish", complete(), CONTEXT)).toBeNull();
-  expect(visitStepProblem("finish", complete({ photos: {} }), CONTEXT)).toContain("fachada");
+  // Where they are, of a visit with a departure to place.
+  const left = { ...complete(), leftAt: NOW };
+  expect(visitStepProblem("finish", left, CONTEXT)).toContain("ubicación");
+  expect(visitStepProblem("finish", { ...left, leftLocation: HERE }, CONTEXT)).toBeNull();
+  // The storefront photo, of a visit that owes it.
+  const owed = { ...CONTEXT, askStorefront: true };
+  expect(visitStepProblem("finish", complete({ photos: {} }), owed)).toContain("fachada");
+  expect(visitStepProblem("finish", complete(), owed)).toBeNull();
   expect(visitStepProblem("finish", complete({ followUpOn: "" }), CONTEXT)).toContain("fecha de seguimiento");
   // Without interest the follow-up isn't asked for, even with nothing in it.
   const no = complete({ result: "no_interesado", rejectionReason: "otro", nextStep: "", followUpOn: "" });

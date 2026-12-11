@@ -359,10 +359,12 @@ export default defineSchema({
     // When they confirmed the arrival on the phone. Can be earlier than
     // _creationTime if it was saved without signal and uploaded later.
     arrivedAt: v.number(),
-    // GPS position taken on arriving, as proof they were there. The phone
-    // doesn't let them arrive without one; missing only if it was invalid.
+    // GPS position taken on arriving. Only in visits from before the check-in
+    // took the storefront photo instead.
     location: v.optional(locationObj),
-    // When they tapped "Terminar visita", and where the phone was then (if it could tell).
+    // When they tapped "Terminar visita", and where the phone was after it, as
+    // proof they were there: the first thing the report asks for, and sent
+    // with it. Missing when the departure was, or if it was invalid.
     leftAt: v.optional(v.number()),
     leftLocation: v.optional(locationObj),
     // Only ever `true`, and never with `leftAt`: they left without tapping
@@ -379,7 +381,8 @@ export default defineSchema({
     // set together with this, and never changed afterwards. (Renaming or
     // merging the client does rewrite `clientId` and `clientName` above.)
     reportedAt: v.optional(v.number()),
-    // The storefront or its sign, taken with the camera during the visit.
+    // The storefront or its sign, taken with the camera on arriving (in the
+    // check-in), as proof they were there. It comes with the report.
     storefrontPhotoId: v.optional(v.id("_storage")),
     // The business card of who they spoke with, if they had one.
     cardPhotoId: v.optional(v.id("_storage")),
